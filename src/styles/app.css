@@ -1994,6 +1994,15 @@ dialog.ruri-organize {
 .ruri-context-menu.is-submenu {
   width: 194px;
 }
+.ruri-ctx-heading {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--ruri-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--ruri-border-subtle);
+}
 .ruri-ctx-item {
   position: relative;
   flex-shrink: 0;

@@ -1,7 +1,7 @@
 {
   "name": "ruri-explorer",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "RuriExplorer - Lightweight, blazing-fast skinnable Windows file explorer built with Tauri v2 + React",
   "type": "module",
   "scripts": {

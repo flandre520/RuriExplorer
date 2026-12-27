@@ -140,6 +140,7 @@ pub fn run() {
             commands::disk_usage::disk_report,
             commands::disk_usage::control_disk_analysis,
             commands::disk_usage::reveal_disk_item,
+            commands::disk_usage::recycle_disk_item,
             commands::copy_entries,
             commands::resolve_copy_conflicts,
             commands::paste_named,

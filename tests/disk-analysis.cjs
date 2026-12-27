@@ -39,9 +39,104 @@ function simulate() {
         return;
       }
       if (command === "reveal_disk_item") return;
+      if (command === "recycle_disk_item") {
+        if (window.failRecycle) throw Error("测试拒绝访问");
+        const dir = folders.find(item => item.folder === args.folder);
+        const items = dir?.children || folders;
+        const target = items[args.index];
+        if (args.expected !== ["D:\\素材", dir?.name, target.name].filter(Boolean).join("\\")) {
+          throw Error("错误的目标路径");
+        }
+        items.splice(args.index, 1);
+        if (dir) dir.bytes -= target.bytes;
+        folders.sort((a, b) => b.bytes - a.bytes);
+        return;
+      }
       throw Error("Unexpected command " + command);
     },
   };
+}
+
+async function checkMenus(page) {
+  await page.reload();
+  const row = name => page.locator(".usage-row").filter({ hasText: name });
+  const menu = name => page.getByRole("menuitem", { name, exact: true });
+  const button = name => page.getByRole("button", { name, exact: true });
+  const dialog = page.getByRole("dialog");
+  const context = async node => {
+    await node.click({ button: "right" });
+    await menu("打开所在目录").waitFor();
+  };
+  const last = () => page.evaluate(() => window.requests.at(-1));
+  const remove = async node => {
+    await context(node);
+    await menu("删除到回收站").click();
+    await dialog.waitFor();
+  };
+  const confirm = async () => {
+    await button("移到回收站").click();
+    await dialog.waitFor({ state: "hidden" });
+    await page.getByText("分析完成", { exact: true }).waitFor();
+  };
+  await row("备份.zip").click();
+  await context(row("视频"));
+  await menu("打开所在目录").click();
+  assert.deepEqual(await last(), { command: "reveal_disk_item", args: { folder: 0, index: 1 } });
+  const child = page.locator(".usage-inside > span").filter({ hasText: "海边.jpg" });
+  await context(child);
+  assert.equal(await page.locator(".ruri-ctx-heading").textContent(), "海边.jpg");
+  if (process.env.RURI_ANALYSIS_SCREENSHOT) {
+    await page.screenshot({ path: "src-tauri/target/analysis-menu.png" });
+  }
+  await menu("打开所在目录").click();
+  assert.deepEqual(await last(), { command: "reveal_disk_item", args: { folder: 1, index: 0 } });
+  await remove(child);
+  assert.ok((await dialog.textContent()).includes("D:\\素材\\旅行照片\\海边.jpg"));
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await page.evaluate(() => window.requests.some(r => r.command === "recycle_disk_item")), false);
+  await remove(child);
+  await confirm();
+  await page.getByText("650 MB", { exact: true }).waitFor();
+  assert.equal(await child.count(), 0);
+  assert.match(await row("旅行照片").innerText(), /38.5%/);
+  assert.match(await row("视频").innerText(), /30.8%/);
+  await row("旅行照片").click();
+  await remove(row("山顶.jpg"));
+  await confirm();
+  assert.match(await row("傍晚.jpg").innerText(), /100%/);
+  await page.keyboard.press("Backspace");
+  await page.getByText("530 MB", { exact: true }).waitFor();
+  assert.match(await page.locator(".usage-row").first().innerText(), /视频/);
+  await page.evaluate(() => { window.failRecycle = true; });
+  await remove(page.locator(".usage-tile").filter({ hasText: "备份.zip" }));
+  await button("移到回收站").click();
+  await page.getByRole("alert").filter({ hasText: "测试拒绝访问" }).waitFor();
+  await button("取消").click();
+  await row("备份.zip").waitFor();
+  await page.evaluate(() => { window.failRecycle = false; });
+  await remove(row("视频"));
+  assert.match(await dialog.textContent(), /全部内容/);
+  await confirm();
+  await page.getByText("330 MB", { exact: true }).waitFor();
+  assert.equal(await row("视频").count(), 0);
+  assert.equal(await page.evaluate(() => window.requests.some(r => r.command === "control_disk_analysis")), false);
+
+  await page.reload();
+  await page.evaluate(() => { window.smallPages = true; });
+  await row("旅行照片").click();
+  await row("海边.jpg").waitFor();
+  await page.keyboard.press("Backspace");
+  await page.locator(".usage-tile").filter({ hasText: "其他项目" }).click({ button: "right" });
+  assert.equal(await page.getByRole("menu").count(), 0);
+  await page.getByTitle("下一页").click();
+  await row("音乐.flac").waitFor();
+  await page.getByTitle("下一页").click();
+  await remove(row("空目录"));
+  await confirm();
+  await row("音乐.flac").waitFor();
+  assert.equal(await page.locator(".usage-pages").innerText(), "2 / 2");
+  console.log("Disk item menu, nested targets, cancellation, failed and successful recycling, reranking and last page passed");
 }
 
 async function check(page) {
@@ -140,6 +235,7 @@ async function check(page) {
     await page.addInitScript(simulate);
     await page.goto(server.resolvedUrls.local[0]);
     await check(page);
+    await checkMenus(page);
   } finally {
     await browser?.close();
     await server.close();

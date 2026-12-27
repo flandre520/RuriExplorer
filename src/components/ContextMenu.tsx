@@ -228,7 +228,9 @@ export function ContextMenu(props: ContextMenuProps) {
   return <Popup items={items} menu={menu} onClose={onClose} />;
 }
 
-function Popup({ items, menu, onClose }: { items: MenuAction[]; menu: ContextMenuState; onClose: () => void }) {
+export function Popup({ items, menu, onClose, heading }: {
+  items: MenuAction[]; menu: Pick<ContextMenuState, "x" | "y">; onClose: () => void; heading?: string;
+}) {
   const container = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const child = useRef<HTMLDivElement>(null);
@@ -291,6 +293,7 @@ function Popup({ items, menu, onClose }: { items: MenuAction[]; menu: ContextMen
         } else return;
         e.preventDefault();
       }}>
+      {!nested && heading && <div className="ruri-ctx-heading" title={heading}>{heading}</div>}
       {list.map((action, i) => {
         const Icon = action.icon;
         const checked = action.checked;

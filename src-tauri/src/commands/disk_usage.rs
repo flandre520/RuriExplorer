@@ -1,4 +1,4 @@
-//! Read-only directory snapshots. The WebView only receives a page of children
+//! Directory snapshots. The WebView only receives a page of children
 //! and a bounded treemap, even when a volume contains millions of files.
 use super::*;
 use serde::Serialize;
@@ -10,7 +10,7 @@ use std::{
     },
     time::Duration,
 };
-use tauri::{Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
 const PAGE: usize = 100;
@@ -40,6 +40,10 @@ struct Item {
     name: Box<str>,
     bytes: u64,
     folder: Option<usize>,
+    #[serde(skip)]
+    created: u64,
+    #[serde(skip)]
+    modified: u64,
 }
 
 fn rank(a: &Item, b: &Item) -> std::cmp::Ordering {
@@ -79,6 +83,96 @@ pub(crate) struct Report {
 }
 
 impl Tree {
+    fn directory(&self, id: usize) -> Result<&Folder, String> {
+        self.0
+            .get(id)
+            .filter(|d| !d.name.is_empty())
+            .ok_or_else(|| "找不到此目录".into())
+    }
+
+    // Indexes are relative to a sorted folder. Recheck the user's exact selection
+    // against both the snapshot and the filesystem before sending it to the Shell.
+    fn checked_target(
+        &self,
+        folder: usize,
+        index: usize,
+        expected: &str,
+    ) -> Result<PathBuf, String> {
+        let changed = "该项目已发生变化，请重新分析后再试";
+        let dir = self.directory(folder)?;
+        let item = dir.items.get(index).ok_or(changed)?;
+        let parent = self.path(folder);
+        let target = parent.join(item.name.as_ref());
+        if target != Path::new(expected) || target.to_string_lossy().contains('\u{fffd}') {
+            return Err(changed.into());
+        }
+        let root = Path::new(self.0[0].name.as_ref());
+        for ancestor in parent.ancestors().take_while(|p| p.starts_with(root)) {
+            let meta = fs::symlink_metadata(ancestor).map_err(|_| changed)?;
+            if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(changed.into());
+            }
+        }
+        let meta = fs::symlink_metadata(&target).map_err(|_| changed)?;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            || meta.is_dir() != item.folder.is_some()
+            || meta.creation_time() != item.created
+            || (item.folder.is_none()
+                && (meta.len() != item.bytes || meta.last_write_time() != item.modified))
+        {
+            return Err(changed.into());
+        }
+        Ok(target)
+    }
+
+    fn recycle(&mut self, folder: usize, index: usize, expected: &str) -> Result<(), String> {
+        let target = self.checked_target(folder, index, expected)?;
+        operations::delete(&target, true).map_err(|e| format!("无法移到回收站，{e}"))?;
+        self.remove_item(folder, index);
+        Ok(())
+    }
+
+    // Keep navigation IDs stable. Drop only the detached subtree and update the
+    // single entry whose rank can change in each ancestor.
+    fn remove_item(&mut self, mut folder: usize, index: usize) {
+        let item = self.0[folder].items.remove(index);
+        let removed = if let Some(child) = item.folder {
+            let mut delta = self.0[child].total;
+            delta.folders += 1;
+            let mut stack = vec![child];
+            while let Some(id) = stack.pop() {
+                let dir = std::mem::take(&mut self.0[id]);
+                stack.extend(dir.items.into_iter().filter_map(|item| item.folder));
+            }
+            delta
+        } else {
+            Totals {
+                bytes: item.bytes,
+                files: 1,
+                ..Totals::default()
+            }
+        };
+        loop {
+            let dir = &mut self.0[folder];
+            dir.total = dir.total.since(removed);
+            if folder == 0 {
+                break;
+            }
+            let parent = dir.parent;
+            let bytes = dir.total.bytes;
+            let siblings = &mut self.0[parent].items;
+            let pos = siblings
+                .iter()
+                .position(|i| i.folder == Some(folder))
+                .unwrap();
+            let mut entry = siblings.remove(pos);
+            entry.bytes = bytes;
+            let next = siblings.partition_point(|i| rank(i, &entry).is_lt());
+            siblings.insert(next, entry);
+            folder = parent;
+        }
+    }
+
     fn path(&self, id: usize) -> PathBuf {
         let mut names = vec![];
         let mut next = id;
@@ -92,7 +186,7 @@ impl Tree {
     }
 
     fn report(&self, id: usize, page: usize, running: Option<&Path>) -> Result<Report, String> {
-        let dir = self.0.get(id).ok_or("找不到此目录")?;
+        let dir = self.directory(id)?;
         let offset = page.checked_mul(PAGE).ok_or("页码无效")?;
         let mut report = Report {
             path: display(&self.path(id)),
@@ -230,6 +324,8 @@ fn scan(root: &Path, stop: &AtomicBool, mut publish: impl FnMut(Report)) -> io::
                 name,
                 bytes: 0,
                 folder: Some(child),
+                created: meta.creation_time(),
+                modified: meta.last_write_time(),
             });
             stack.push(Frame {
                 id: child,
@@ -243,6 +339,8 @@ fn scan(root: &Path, stop: &AtomicBool, mut publish: impl FnMut(Report)) -> io::
                 name,
                 bytes: meta.len(),
                 folder: None,
+                created: meta.creation_time(),
+                modified: meta.last_write_time(),
             });
         }
     }
@@ -251,7 +349,7 @@ fn scan(root: &Path, stop: &AtomicBool, mut publish: impl FnMut(Report)) -> io::
 
 enum State {
     Running(Report),
-    Complete(Arc<Tree>, bool),
+    Complete(Tree, bool),
     Failed(String),
 }
 
@@ -269,7 +367,7 @@ impl Job {
                 *job.state.lock().unwrap() = State::Running(progress);
             });
             *job.state.lock().unwrap() = match result {
-                Ok(tree) => State::Complete(Arc::new(tree), job.stop.load(Ordering::Relaxed)),
+                Ok(tree) => State::Complete(tree, job.stop.load(Ordering::Relaxed)),
                 Err(e) => State::Failed(e.to_string()),
             };
         });
@@ -335,7 +433,8 @@ pub async fn disk_report(
     page: usize,
 ) -> Result<Report, String> {
     let job = job_for(&window)?;
-    let (tree, stopped) = match &*job.state.lock().unwrap() {
+    let state = job.state.lock().unwrap();
+    let (tree, stopped) = match &*state {
         State::Running(report) => return Ok(report.clone()),
         State::Failed(error) => {
             return Ok(Report {
@@ -346,7 +445,7 @@ pub async fn disk_report(
                 ..Report::default()
             })
         }
-        State::Complete(tree, stopped) => (tree.clone(), *stopped),
+        State::Complete(tree, stopped) => (tree, *stopped),
     };
     let mut report = tree.report(folder, page, None)?;
     report.stopped = stopped;
@@ -373,23 +472,46 @@ pub async fn control_disk_analysis(window: WebviewWindow, restart: bool) -> Resu
 }
 
 #[tauri::command]
+pub async fn recycle_disk_item(
+    window: WebviewWindow,
+    folder: usize,
+    index: usize,
+    expected: String,
+) -> Result<(), String> {
+    let job = job_for(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut state = job.state.lock().unwrap();
+        match &mut *state {
+            State::Complete(tree, _) => tree.recycle(folder, index, &expected),
+            _ => Err("请等待分析结束".into()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let _ = window.emit_to("main", "recycle-bin-changed", ());
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn reveal_disk_item(
     window: WebviewWindow,
     folder: usize,
     index: Option<usize>,
 ) -> Result<(), String> {
     let job = job_for(&window)?;
-    let tree = match &*job.state.lock().unwrap() {
-        State::Complete(tree, _) => tree.clone(),
+    let state = job.state.lock().unwrap();
+    let tree = match &*state {
+        State::Complete(tree, _) => tree,
         _ => return Err("请等待分析结束".into()),
     };
-    let dir = tree.0.get(folder).ok_or("找不到此目录")?;
+    let dir = tree.directory(folder)?;
     let path = tree.path(folder);
     let mut selection = Vec::new();
     if let Some(index) = index {
         let item = dir.items.get(index).ok_or("找不到此项目")?;
         selection.push(display(&path.join(item.name.as_ref())));
     }
+    drop(state);
     let app = window.app_handle();
     crate::open_folder::enqueue(
         app,
@@ -424,6 +546,91 @@ pub fn shutdown(app: &tauri::AppHandle) {
 mod tests {
     use super::*;
     use crate::commands::tests::Scratch;
+
+    #[test]
+    fn removing_nested_items_reranks_ancestors_and_retains_sibling_ids() {
+        let root = Scratch::new(&std::env::temp_dir());
+        let nested = root.0.join("图片").join("原图");
+        let other = root.0.join("文档");
+        fs::create_dir_all(&nested).unwrap();
+        fs::create_dir(&other).unwrap();
+        fs::write(nested.join("a"), [0; 600]).unwrap();
+        fs::write(nested.join("b"), [0; 50]).unwrap();
+        fs::write(root.0.join("图片").join("c"), [0; 100]).unwrap();
+        fs::write(other.join("d"), [0; 250]).unwrap();
+        let mut tree = scan(&root.0, &AtomicBool::new(false), |_| {}).unwrap();
+        let before = tree.report(0, 0, None).unwrap();
+        let photos = before.rows[0].folder.unwrap();
+        let docs = before.rows[1].folder.unwrap();
+        let raw = before.tiles[0].children[0].folder.unwrap();
+        tree.remove_item(raw, 0);
+        let updated = tree.report(0, 0, None).unwrap();
+        assert_eq!(
+            (
+                updated.total.bytes,
+                updated.total.files,
+                updated.total.folders
+            ),
+            (400, 3, 3)
+        );
+        assert_eq!(updated.rows[0].folder, Some(docs));
+        assert_eq!(updated.tiles[1].item.bytes, 150);
+        assert_eq!(updated.tiles[1].children[1].bytes, 50);
+        assert_eq!(tree.report(raw, 0, None).unwrap().total.bytes, 50);
+        tree.remove_item(0, 1);
+        let after = tree.report(0, 0, None).unwrap();
+        assert_eq!(
+            (after.total.bytes, after.total.files, after.total.folders),
+            (250, 1, 1)
+        );
+        assert_eq!(after.tiles.len(), 1);
+        assert_eq!(tree.path(docs), other);
+        assert!(tree.report(raw, 0, None).is_err() && tree.report(photos, 0, None).is_err());
+    }
+
+    #[test]
+    fn stale_or_mismatched_selections_never_change_the_snapshot() {
+        let root = Scratch::new(&std::env::temp_dir());
+        let file = root.0.join("原图.jpg");
+        fs::write(&file, b"old").unwrap();
+        let tree = scan(&root.0, &AtomicBool::new(false), |_| {}).unwrap();
+        assert_eq!(tree.checked_target(0, 0, &display(&file)).unwrap(), file);
+        assert!(tree.checked_target(0, 0, &display(&root.0)).is_err());
+        assert!(tree.checked_target(0, 1, &display(&file)).is_err());
+        fs::write(&file, b"new data").unwrap();
+        assert!(tree.checked_target(0, 0, &display(&file)).is_err());
+        assert_eq!(tree.report(0, 0, None).unwrap().total.bytes, 3);
+        assert_eq!(fs::read(file).unwrap(), b"new data");
+    }
+
+    #[test]
+    #[ignore = "uses the Windows Recycle Bin for a temporary file and folder"]
+    fn disk_analysis_recycles_and_restores_temporary_entries() {
+        let root = Scratch::new(&std::env::temp_dir());
+        let dir = root.0.join("样本");
+        fs::create_dir(&dir).unwrap();
+        let file = dir.join("临时文件.txt");
+        fs::write(&file, b"file").unwrap();
+        fs::write(dir.join("保留.txt"), b"ok").unwrap();
+        let mut tree = scan(&root.0, &AtomicBool::new(false), |_| {}).unwrap();
+        let id = tree.0[0].items[0].folder.unwrap();
+        tree.recycle(id, 0, &display(&file)).unwrap();
+        assert!(!file.exists());
+        assert_eq!(tree.report(0, 0, None).unwrap().total.bytes, 2);
+        tree.recycle(0, 0, &display(&dir)).unwrap();
+        assert!(!dir.exists());
+        for target in [&dir, &file] {
+            let entry = trash::os_limited::list()
+                .unwrap()
+                .into_iter()
+                .find(|item| item.original_path() == *target)
+                .unwrap();
+            trash::os_limited::restore_all([entry]).unwrap();
+        }
+        assert_eq!(fs::read(&file).unwrap(), b"file");
+        assert_eq!(fs::read(dir.join("保留.txt")).unwrap(), b"ok");
+        assert_eq!(tree.report(0, 0, None).unwrap().count, 0);
+    }
 
     #[test]
     fn subtree_totals_include_hidden_and_empty_entries() {
@@ -481,6 +688,8 @@ mod tests {
                 name: i.to_string().into(),
                 bytes: i,
                 folder: None,
+                created: 0,
+                modified: 0,
             });
             dir.total.bytes += i;
             dir.total.files += 1;
@@ -528,8 +737,12 @@ mod tests {
         let path = display(&root.0);
         let seen = Arc::new(AtomicBool::new(false));
         let read = seen.clone();
-        let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool =
-            tauri::generate_handler![disk_report, control_disk_analysis, reveal_disk_item];
+        let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+            disk_report,
+            control_disk_analysis,
+            reveal_disk_item,
+            recycle_disk_item
+        ];
         let app = tauri::Builder::default()
             .any_thread()
             .invoke_handler(move |invoke| {

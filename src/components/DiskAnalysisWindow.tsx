@@ -2,8 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   ArrowUp, ChevronLeft, ChevronRight, File, Folder, FolderOpen, HardDrive,
-  LoaderCircle, LocateFixed, PanelsTopLeft, RefreshCw, Square,
+  LoaderCircle, LocateFixed, PanelsTopLeft, RefreshCw, Square, Trash2,
 } from "lucide-react";
+import { Popup } from "./ContextMenu";
 import { formatBytes } from "@/utils/format";
 import { treemap, type Tile, type UsageItem } from "@/utils/treemap";
 import "@/styles/diskAnalysis.css";
@@ -23,6 +24,9 @@ interface Report {
 
 interface Crumb { id: number; name: string }
 interface Focus { index: number; item: UsageItem }
+interface DiskTarget extends Focus { folder: number; path: string }
+interface DiskMenu extends DiskTarget { x: number; y: number; topIndex: number }
+type ShowMenu = (event: React.MouseEvent, focus: Focus, parent?: Focus) => void;
 
 const hues = ["#247ca0", "#7560b9", "#158273", "#b26239", "#4269b6", "#aa5071", "#637f39", "#8c5ea1"];
 const color = (index: number) => index < 0 ? "#58677b" : hues[index % hues.length];
@@ -33,10 +37,52 @@ const percent = (value: number, total: number) => {
   return ratio < 0.01 ? "<0.01%" : Number(ratio.toFixed(ratio < 1 ? 2 : 1)) + "%";
 };
 
-function MapTile({ tile, total, active, onHover, onChoose }: {
+function RecycleDialog({ target, onCancel, onDeleted }: {
+  target: DiskTarget; onCancel: () => void; onDeleted: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  useLayoutEffect(() => {
+    const node = dialog.current!;
+    node.showModal();
+    return () => node.close();
+  }, []);
+  const recycle = async () => {
+    if (pending) return;
+    setPending(true);
+    try {
+      await invoke("recycle_disk_item", { folder: target.folder, index: target.index, expected: target.path });
+      onDeleted();
+    } catch (err) {
+      setPending(false);
+      setError(String(err));
+    }
+  };
+  const isDir = target.item.folder !== null;
+  const Icon = isDir ? Folder : File;
+  return (
+    <dialog ref={dialog} className="ruri-organize usage-confirm" aria-labelledby="usage-delete-title"
+      onCancel={e => { e.preventDefault(); if (!pending) onCancel(); }}>
+      <h2 id="usage-delete-title"><Trash2 size={18} />移到回收站？</h2>
+      <div className="ruri-organize-path"><Icon size={16} /><span>{target.path}</span></div>
+      <p>统计大小 {formatBytes(target.item.bytes)}。{isDir && "文件夹及其中的全部内容都会移到回收站，包括未统计的项目。"}</p>
+      {error && <strong role="alert" className="is-warning">{error}</strong>}
+      <footer>
+        <button className="ruri-btn-secondary" disabled={pending} onClick={onCancel}>取消</button>
+        <button className="ruri-btn-primary is-destructive" disabled={pending || !!error} onClick={() => void recycle()}>
+          {pending ? "正在移动…" : "移到回收站"}
+        </button>
+      </footer>
+    </dialog>
+  );
+}
+
+function MapTile({ tile, total, active, onHover, onChoose, onMenu }: {
   tile: Tile; total: number; active: boolean;
   onHover: (focus: Focus | null) => void;
   onChoose: (focus: Focus) => void;
+  onMenu: ShowMenu;
 }) {
   const { item, index, ...rect } = tile;
   const { width, height } = rect;
@@ -50,6 +96,7 @@ function MapTile({ tile, total, active, onHover, onChoose }: {
     <button type="button" className={"usage-tile" + (active ? " is-current" : "")}
       style={{ ...rect, background: color(index) }}
       title={label} aria-label={label}
+      onContextMenu={event => onMenu(event, { item, index })}
       onMouseEnter={() => onHover({ item, index })} onMouseLeave={() => onHover(null)}
       onClick={() => onChoose({ item, index })}>
       {showName && <span className="usage-tile-name">
@@ -61,6 +108,7 @@ function MapTile({ tile, total, active, onHover, onChoose }: {
       {nested.length > 0 && <span className="usage-inside">
         {nested.map(({ index: childIndex, item: child, ...box }, i) =>
           <span key={childIndex} title={child.name + " · " + formatBytes(child.bytes) + " · " + percent(child.bytes, item.bytes)}
+            onContextMenu={event => onMenu(event, { item: child, index: childIndex }, { item, index })}
             style={{ ...box, backgroundColor: "rgba(4, 19, 36, " + (0.16 + (i % 4) * 0.09) + ")" }}>
             {box.width > 53 && box.height > 24 && <span>{child.name}</span>}
             {box.width > 64 && box.height > 41 && <small>{formatBytes(child.bytes)}</small>}
@@ -78,6 +126,8 @@ export function DiskAnalysisWindow() {
   const [run, setRun] = useState(0);
   const [selected, setSelected] = useState<Focus | null>(null);
   const [hovered, setHovered] = useState<Focus | null>(null);
+  const [menu, setMenu] = useState<DiskMenu | null>(null);
+  const [confirm, setConfirm] = useState<DiskTarget | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -113,7 +163,7 @@ export function DiskAnalysisWindow() {
     observer.observe(map.current!);
     return () => observer.disconnect();
   }, []);
-  const ready = !!report?.done && !report.error;
+  const ready = !!report?.done && !report.error && !busy;
   const running = !report?.done && !error;
   const tiles = report ? treemap(report.tiles, report.total.bytes, size.width, size.height) : [];
   const scrollToRow = (index: number) => {
@@ -138,6 +188,7 @@ export function DiskAnalysisWindow() {
   };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (menu || confirm) return;
       if (ready && trail.length && (e.key === "Backspace" || (e.altKey && e.key === "ArrowLeft"))) {
         e.preventDefault();
         change(trail.slice(0, -1));
@@ -145,7 +196,7 @@ export function DiskAnalysisWindow() {
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [ready, trail]);
+  }, [ready, trail, menu, confirm]);
 
   const control = async () => {
     if (busy) return;
@@ -177,16 +228,41 @@ export function DiskAnalysisWindow() {
       setSelected(index < 0 ? null : focus);
     }
   };
-  const reveal = () => void invoke("reveal_disk_item", { folder, index: selected?.index ?? null }).catch(fail);
+  const reveal = (parent: number, index: number | null) =>
+    void invoke("reveal_disk_item", { folder: parent, index }).catch(fail);
+  const openMenu: ShowMenu = (event, { item, index }, parent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    // Aggregate rectangles are not files. Never fall through to their parent.
+    if (!ready || !report || index < 0) return;
+    const path = [report.path.replace(/[\\/]+$/, ""), parent?.item.name, item.name].filter(Boolean).join("\\");
+    setMenu({
+      x: event.clientX, y: event.clientY, item, index, path,
+      folder: parent?.item.folder ?? folder, topIndex: parent?.index ?? index,
+    });
+  };
+  const deleted = () => {
+    if (!confirm || !report) return;
+    const count = report.count - Number(confirm.folder === folder);
+    const nextPage = Math.min(page, Math.max(0, Math.ceil(count / report.pageSize) - 1));
+    if (confirm.folder === folder && count && page === nextPage) {
+      revealRow.current = Math.min(confirm.index, count - 1);
+    }
+    setConfirm(null);
+    change(trail, nextPage);
+    setRun(n => n + 1);
+  };
   const total = report?.total;
   const pages = report?.pageSize ? Math.ceil(report.count / report.pageSize) : 0;
-  const focus = ready ? hovered ?? selected : null;
+  const focus = ready ? menu ?? hovered ?? selected : null;
+  const activeIndex = menu?.topIndex ?? focus?.index;
   const message = error || report?.error;
   const status = message ? "分析失败" : running ? "正在分析" : report?.stopped ? "已停止 · 部分结果" : "分析完成";
   const hint = focus ? [focus.item.name, number(focus.item.bytes) + " 字节", percent(focus.item.bytes, total!.bytes)].join("   ·   ")
     : running ? report?.current || "正在读取目录…" : "点击文件夹查看下一级，选择文件后可在主窗口定位";
   return (
-    <main className="usage">
+    <>
+    <main className="usage" onContextMenu={e => e.preventDefault()}>
       <header className="usage-top">
         <h1><PanelsTopLeft size={20} />磁盘分析</h1>
         <button className="usage-icon" title="上一级 (Backspace)" disabled={!trail.length || !ready}
@@ -202,7 +278,7 @@ export function DiskAnalysisWindow() {
             </button>
           </span>)}
         </nav>
-        <button className="usage-action" disabled={!ready} onClick={reveal}>
+        <button className="usage-action" disabled={!ready} onClick={() => reveal(folder, selected?.index ?? null)}>
           {selected ? <LocateFixed size={16} /> : <FolderOpen size={16} />}{selected ? "定位文件" : "打开目录"}
         </button>
         <button className="usage-action" disabled={busy || (!report && !error)}
@@ -226,7 +302,7 @@ export function DiskAnalysisWindow() {
             {message ? <div className="usage-empty">{message}</div> : tiles.length === 0 ?
               <div className="usage-empty">{running ? "正在统计文件大小…" : report?.count ? "文件总大小为 0 B" : "没有可统计的文件"}</div>
               : tiles.map(tile => <MapTile key={tile.index} tile={tile} total={total!.bytes}
-                active={focus?.index === tile.index} onHover={setHovered} onChoose={choose} />)}
+                active={activeIndex === tile.index} onHover={setHovered} onChoose={choose} onMenu={openMenu} />)}
           </div>
         </section>
         <section className="usage-detail">
@@ -237,7 +313,8 @@ export function DiskAnalysisWindow() {
               const Icon = item.folder !== null ? Folder : File;
               const share = percent(item.bytes, report.total.bytes);
               return <button key={i} data-index={index}
-                className={"usage-row" + (focus?.index === index ? " is-current" : "")}
+                className={"usage-row" + (activeIndex === index ? " is-current" : "")}
+                onContextMenu={event => openMenu(event, { item, index })}
                 onMouseEnter={() => setHovered({ item, index })} onMouseLeave={() => setHovered(null)}
                 onClick={() => choose({ item, index })} disabled={!ready}
                 title={item.name + " · " + number(item.bytes) + " 字节"}>
@@ -258,5 +335,13 @@ export function DiskAnalysisWindow() {
       </section>
       <footer><span title={hint}>{hint}</span><span>按文件大小统计 · 跳过链接和无法读取的项目</span></footer>
     </main>
+    {menu && <Popup menu={menu} heading={menu.item.name} onClose={() => setMenu(null)} items={[
+      { id: "reveal", section: "open", icon: FolderOpen, label: "打开所在目录",
+        run: () => reveal(menu.folder, menu.index) },
+      { id: "delete", section: "delete", icon: Trash2, label: "删除到回收站",
+        run: () => setConfirm(menu) },
+    ]} />}
+    {confirm && <RecycleDialog target={confirm} onCancel={() => setConfirm(null)} onDeleted={deleted} />}
+    </>
   );
 }

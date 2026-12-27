@@ -8,6 +8,7 @@ import type {
 } from "@/types/explorer";
 import type { SkinConfig } from "@/types/skin";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { FileDropOverlay } from "@/components/FileDropOverlay";
 import { CopyConflictDialog, useCopyConflicts } from "@/components/CopyConflictDialog";
 import { createFileSystemService, isTauriRuntime } from "@/services/fsService";
@@ -228,6 +229,12 @@ function useExplorerWindow(initialPath: string, initialSkins: SkinLibrary, initi
   const didAutoSelectRef = useRef(false);
   const [recycleVersion, setRecycleVersion] = useState(0);
   const invalidateRecycleBin = useCallback(() => setRecycleVersion((v) => v + 1), []);
+  useEffect(() => {
+    if (fs.backendKind !== "tauri") return;
+    const subscription = listen("recycle-bin-changed", invalidateRecycleBin)
+      .catch(err => notify(String(err), "error"));
+    return () => { void subscription.then(stop => stop?.()); };
+  }, [fs, invalidateRecycleBin, notify]);
 
   const updateView = useCallback((changes: Partial<ViewSettings>) => {
     setTabs((prev) => prev.map((tab) =>
