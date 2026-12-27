@@ -68,7 +68,7 @@ export function Sidebar({
   const normCurrent = pathKey(currentPath);
   const pinned = quickAccess.some(item => item.pinned && pathKey(item.path) === normCurrent);
   const PinIcon = pinned ? PinOff : Pin;
-  const openMenu = (e: React.MouseEvent, sidebar: QuickAccessItem | "heading") => {
+  const openMenu = (e: React.MouseEvent, sidebar: ContextMenuState["sidebar"]) => {
     e.preventDefault();
     e.stopPropagation();
     onMenu({ x: e.clientX, y: e.clientY, target: null, sidebar });
@@ -133,6 +133,7 @@ export function Sidebar({
                     type="button"
                     className={`ruri-drive-item ${active ? "is-active" : ""}`}
                     onClick={() => onNavigate(drive.mountPoint)}
+                    onContextMenu={e => openMenu(e, { path: drive.mountPoint, drive: true })}
                     data-drop-path={drive.mountPoint}
                     title={`${drive.label} — 可用 ${formatBytes(drive.availableBytes)} / 共 ${formatBytes(drive.totalBytes)}`}
                   >

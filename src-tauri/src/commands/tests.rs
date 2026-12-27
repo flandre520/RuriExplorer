@@ -4,9 +4,13 @@ use tauri::async_runtime::block_on;
 pub(super) struct Scratch(pub(super) PathBuf);
 impl Scratch {
     pub(super) fn new(base: &Path) -> Self {
+        // Parallel tests can start in the same Windows clock tick.
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         let path = base.join(format!(
-            "Ruri 测试 {}-{}",
+            "Ruri 测试 {}-{}-{}",
             std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()

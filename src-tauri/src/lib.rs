@@ -62,6 +62,11 @@ pub fn run() {
         .manage(open_folder::Queue::initial(&args))
         .manage(win_e::Shortcut::default())
         .on_window_event(|window, event| {
+            if window.label().starts_with("disk-analysis-")
+                && matches!(event, tauri::WindowEvent::Destroyed)
+            {
+                commands::disk_usage::close(window.label());
+            }
             if window.label() == "main"
                 && matches!(
                     event,
@@ -73,6 +78,7 @@ pub fn run() {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 qq_folder::set_enabled(window.app_handle(), false);
                 commands::organize::shutdown(window.app_handle());
+                commands::disk_usage::shutdown(window.app_handle());
                 let _ = window.state::<win_e::Shortcut>().stop();
             }
         })
@@ -130,6 +136,10 @@ pub fn run() {
             commands::organize::run_organize,
             commands::organize::organize_progress,
             commands::organize::stop_organize,
+            commands::disk_usage::open_disk_analysis,
+            commands::disk_usage::disk_report,
+            commands::disk_usage::control_disk_analysis,
+            commands::disk_usage::reveal_disk_item,
             commands::copy_entries,
             commands::resolve_copy_conflicts,
             commands::paste_named,

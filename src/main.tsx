@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { homeDir } from "@tauri-apps/api/path";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { OrganizeProgressWindow } from "./components/OrganizeProgressWindow";
+import { DiskAnalysisWindow } from "./components/DiskAnalysisWindow";
 import { applySkinToDocument } from "./skins/skinEngine";
 import { isNativeFsEnabled } from "./services/fsService";
 import { loadSkinLibrary } from "./skins/skinStorage";
@@ -11,8 +12,11 @@ import App from "./App";
 import "./styles/app.css";
 
 async function start() {
-  if (isNativeFsEnabled() && getCurrentWindow().label.startsWith("organize-")) {
-    createRoot(document.getElementById("root")!).render(<OrganizeProgressWindow />);
+  const label = isNativeFsEnabled() ? getCurrentWindow().label : "main";
+  if (label.startsWith("organize-") || label.startsWith("disk-analysis-")) {
+    createRoot(document.getElementById("root")!).render(
+      label.startsWith("disk-analysis-") ? <DiskAnalysisWindow /> : <OrganizeProgressWindow />
+    );
     void loadSkinLibrary(false).then(({ active }) => applySkinToDocument(active));
     return;
   }

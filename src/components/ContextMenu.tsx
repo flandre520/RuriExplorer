@@ -5,7 +5,7 @@ import {
   Code2, Copy, ExternalLink, FilePlus2, FileText, FolderCog, FolderOpen,
   FolderPlus, GitBranch, GitFork, History, Image, Info, LayoutGrid, Link2,
   ListFilter, Monitor, Pencil, Pin, PinOff, RefreshCw, Scissors, Share2,
-  SlidersHorizontal, SquareTerminal, Terminal, Trash2, Undo2,
+  SlidersHorizontal, SquareTerminal, Terminal, Trash2, Undo2, PanelsTopLeft,
 } from "lucide-react";
 import type { FileEntry, FileOperationResult, QuickAccessItem, SortField } from "@/types/explorer";
 import { pathKey } from "@/services/folderRequests";
@@ -17,7 +17,7 @@ export interface ContextMenuState {
   x: number;
   y: number;
   target: FileEntry | null;
-  sidebar?: QuickAccessItem | "heading";
+  sidebar?: QuickAccessItem | { path: string; drive: true } | "heading";
 }
 
 interface ContextMenuProps {
@@ -101,6 +101,12 @@ export function ContextMenu(props: ContextMenuProps) {
   };
   const actions: MenuAction[] = [];
   const add = (item: MenuAction) => actions.push(item);
+  const addAnalysis = () => {
+    if (!native || !paths.length || isRecycleBin(paths[0])) return;
+    add({ id: "disk-usage", label: "分析磁盘占用", icon: PanelsTopLeft, section: "tools",
+      disabled: paths.length !== 1,
+      run: () => void invoke("open_disk_analysis", { path: paths[0] }).catch(onError) });
+  };
   const addPin = () => {
     if (!native || paths.length !== 1 || isRecycleBin(paths[0])) return;
     const pinned = props.quickAccess.some(item => item.pinned && pathKey(item.path) === pathKey(paths[0]));
@@ -123,13 +129,15 @@ export function ContextMenu(props: ContextMenuProps) {
       add({ id: "open", label: "打开", icon: FolderOpen, section: "open", run: () => props.onNavigate(path) });
       add({ id: "tab", label: "在新页签中打开", icon: AppWindow, section: "open", run: () => props.onOpenTab(path) });
     }
-    addPin();
+    const drive = menu.sidebar !== "heading" && "drive" in menu.sidebar;
+    if (!drive) addPin();
     if (folder && !isRecycleBin(path)) {
       add({ id: "path", label: "复制路径", icon: Link2, section: "edit", run: () => props.onCopyPath(path) });
+      addAnalysis();
       add(terminal);
       if (native) add({ id: "properties", label: "属性", icon: Info, section: "tools", run: shell("properties") });
     }
-    add({ id: "refresh", label: "刷新快速访问", icon: RefreshCw, section: "refresh", run: props.onRefreshQuick });
+    if (!drive) add({ id: "refresh", label: "刷新快速访问", icon: RefreshCw, section: "refresh", run: props.onRefreshQuick });
     return <Popup items={actions} menu={menu} onClose={onClose} />;
   }
 
@@ -161,6 +169,7 @@ export function ContextMenu(props: ContextMenuProps) {
     add({ id: "refresh", label: "刷新", icon: RefreshCw, shortcut: "F5", section: "browse", run: props.onRefresh });
     if (native) add({ id: "customize", label: "自定义文件夹…", icon: FolderCog, section: "edit", run: shell("customize") });
     add(paste);
+    addAnalysis();
     add(terminal);
     if (native) {
       for (const [id, label, icon] of tools) {
@@ -192,7 +201,10 @@ export function ContextMenu(props: ContextMenuProps) {
     add({ id: "rename", label: "重命名", icon: Pencil, section: "edit", shortcut: "F2",
       disabled: !single, run: () => props.onRename(entry) });
     add({ id: "path", label: "复制路径", icon: Link2, section: "edit", run: () => props.onCopyPath(paths.join("\r\n")) });
-    if (entry.isDir) add({ ...terminal, disabled: !single });
+    if (entry.isDir) {
+      addAnalysis();
+      add({ ...terminal, disabled: !single });
+    }
     add({ id: "delete", label: "删除到回收站", icon: Trash2, section: "actions", shortcut: "Del", run: props.onDelete });
   }
 

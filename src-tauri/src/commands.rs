@@ -9,6 +9,7 @@ use std::{
 use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_HIDDEN;
 
 pub(crate) mod clipboard;
+pub(crate) mod disk_usage;
 mod operations;
 pub(crate) mod organize;
 mod windows;

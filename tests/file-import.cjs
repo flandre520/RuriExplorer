@@ -29,7 +29,10 @@ function simulateTauri() {
         case "watch_directory":
         case "apply_window_material": return;
         case "plugin:path|resolve_directory": return "C:\\Samples";
-        case "get_drives": return [];
+        case "get_drives": return [{ id: "D", label: "资料", mountPoint: "D:\\", totalBytes: 1000, availableBytes: 700 }];
+        case "open_disk_analysis":
+          window.calls.push({ command, args });
+          return;
         case "get_quick_access": return window.pins ?? [];
         case "set_quick_access": {
           window.calls.push({ command, args });
@@ -64,6 +67,12 @@ function simulateTauri() {
             extension: !i ? "" : name.split(".").pop(), size: i,
             modifiedAt: Date.now(), createdAt: 123456,
           }));
+          if (args.showHidden && args.path === "D:\\分析定位") {
+            for (const name of ["隐藏目标.txt", "其他隐藏文件.txt"]) {
+              const path = args.path + "\\" + name;
+              entries.push({ ...entries[1], name, path, id: path, isHidden: true });
+            }
+          }
           if (window.delayOneList) {
             window.delayOneList = false;
             await new Promise(resolve => { window.resumeRead = resolve; });
@@ -166,6 +175,21 @@ async function check(page, url) {
   await menu("固定到快速访问").click();
   await pin("C:\\Samples\\images", true);
   await sidebar.waitFor();
+  const analyze = async (locator, path) => {
+    await locator.click({ button: "right" });
+    await menu("分析磁盘占用").click();
+    await call("open_disk_analysis", { path });
+  };
+  await analyze(sidebar, "C:\\Samples\\images");
+  await analyze(page.locator(".ruri-drive-item"), "D:\\");
+  await analyze(page.locator(".ruri-file-row").first(), "C:\\Samples\\images");
+  await page.locator(".ruri-viewport-scroll").click({ button: "right", position: { x: 82, y: 163 } });
+  await menu("分析磁盘占用").click();
+  await call("open_disk_analysis", { path: "C:\\Samples" });
+  await page.locator(".ruri-file-row").last().click({ button: "right" });
+  await menu("使用默认程序打开").waitFor();
+  assert.equal(await menu("分析磁盘占用").count(), 0);
+  await page.keyboard.press("Escape");
   await page.evaluate(([paths, pos]) => window.drag("drop", paths, pos), [files, await dropPoint(sidebar)]);
   await call("move_entries", { sources: files, destinationDir: "C:\\Samples\\images", autoRename: false });
   await page.locator(".ruri-file-row").last().click();
@@ -485,6 +509,11 @@ async function check(page, url) {
   await page.evaluate(() => window.openFolder({ path: "d:/qq files/", selection: [], token: 72 }));
   await page.waitForFunction(() => window.acknowledged.includes(72));
   assert.equal(await page.getByRole("tab").count(), 4);
+  await page.evaluate(() => window.openFolder({
+    path: "D:\\分析定位", selection: ["D:\\分析定位\\隐藏目标.txt"], token: 0,
+  }));
+  await page.locator('[role="option"][aria-selected="true"]').filter({ hasText: "隐藏目标.txt" }).waitFor();
+  assert.equal(await page.getByText("其他隐藏文件.txt", { exact: true }).count(), 0);
   await page.evaluate(() => window.openFolder({ path: "C:\\Denied", selection: [], token: 73 }));
   await page.getByText(/拒绝访问测试/).first().waitFor();
   assert.deepEqual(await page.evaluate(() => window.acknowledged), [71, 72]);

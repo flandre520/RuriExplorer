@@ -86,8 +86,14 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
       setLoading(true);
       setDirError(null);
       try {
-        const listing = await fs.listDirectory(targetPath, showHidden);
+        // A file selected in disk analysis may be hidden. Reveal just that
+        // selection without changing this tab's hidden-files preference.
+        const revealHidden = !showHidden && reveal?.token !== undefined && reveal.paths.size > 0;
+        const listing = await fs.listDirectory(targetPath, showHidden || revealHidden);
         if (request !== requestId.current) return;
+        if (revealHidden) {
+          listing.entries = listing.entries.filter(entry => !entry.isHidden || reveal.paths.has(pathKey(entry.path)));
+        }
         setEntries(listing.entries);
         // A watcher can supersede the original request. Only the latest
         // listing started with this target may consume it.
