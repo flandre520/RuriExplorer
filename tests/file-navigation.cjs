@@ -73,6 +73,9 @@ async function check(page) {
     });
   };
   const checkCaret = async input => {
+    const before = await selection();
+    await keyboard.press("Alt+a");
+    assert.deepEqual(await selection(), before);
     await keyboard.press("Home");
     assert.equal(await input.evaluate(el => el.selectionStart), 0);
     await keyboard.press("End");
@@ -190,6 +193,8 @@ async function check(page) {
     const range = await navigate("Shift+PageUp");
     assert.deepEqual(range.indices, Array.from({ length: 1762 - prev.indices[0] }, (_, i) => prev.indices[0] + i));
     assert.deepEqual((await navigate("Shift+PageDown")).indices, [1761]);
+    await keyboard.press("Alt+a");
+    assert.equal((await selection()).length, 1762);
     console.log(mode + " passed");
   }
   await keyboard.press("Control+f");
@@ -201,6 +206,10 @@ async function check(page) {
   }
   await search.fill("item175");
   await checkCaret(search);
+  await options.first().click();
+  await keyboard.press("Alt+a");
+  assert.deepEqual(await selection(), [0, 1, 2, 3, 4, 5]);
+  assert.match(await page.locator(".ruri-status-selected").textContent(), /已选择 6 项/);
   await button("详细列表").click();
   await page.locator(".ruri-col-head.is-name").click();
   assert.deepEqual((await navigate("Home")).indices, [0]);
@@ -247,6 +256,8 @@ async function check(page) {
   assert.deepEqual((await navigate("Home")).indices, [0]);
   assert.ok((await navigate("PageDown")).visible);
   assert.deepEqual((await navigate("PageUp")).indices, [0]);
+  await keyboard.press("Alt+a");
+  assert.equal((await selection()).length, 1762);
   assert.deepEqual(errors, []);
 }
 

@@ -294,6 +294,12 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
   }, [parentPath, navigateTo]);
 
   // Selection & Operations
+  const clearSelection = useCallback(() => {
+    rangeEnd.current = null;
+    setSelectedPaths(new Set());
+    setLastSelectedPath(null);
+  }, []);
+
   const selectOne = useCallback((entry: FileEntry) => {
     rangeEnd.current = null;
     setSelectedPaths(new Set([entry.path]));
@@ -694,11 +700,20 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
 
       if (inInput) return;
 
-      if (isFileNavigationKey(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const selectAll = e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey &&
+        (e.key.toLowerCase() === "a" || e.code === "KeyA");
+      const navKey = isFileNavigationKey(e.key) && !e.altKey && !e.ctrlKey && !e.metaKey ? e.key : null;
+      if (selectAll || navKey) {
         const list = scroller.current;
         if (!list || renameTarget || target?.closest("select, .ruri-preview-panel") ||
             document.querySelector(".ruri-popover-menu")) return;
         e.preventDefault();
+        if (!navKey) {
+          if (e.repeat) return;
+          if (visibleEntries.length) selectRange(0, visibleEntries.length - 1);
+          else clearSelection();
+          return;
+        }
         if (!visibleEntries.length) return;
         const anchor = lastSelectedPath && selectedPaths.has(lastSelectedPath)
           ? visibleEntries.findIndex(entry => entry.path === lastSelectedPath)
@@ -706,7 +721,7 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
         const current = rangeEnd.current?.selection === selectedPaths
           ? visibleEntries.findIndex(entry => entry.path === rangeEnd.current?.path)
           : anchor;
-        const next = navigateFileList(list, e.key, current);
+        const next = navigateFileList(list, navKey, current);
         if (next < 0) return;
         if (e.shiftKey && anchor >= 0) selectRange(anchor, next);
         else selectOne(visibleEntries[next]);
@@ -776,6 +791,7 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
     lastSelectedPath,
     primarySelectedEntry,
     refreshDirectory,
+    clearSelection,
     selectOne,
     selectRange,
     selectedPaths,
@@ -858,10 +874,7 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
             setLastSelectedPath(Array.from(paths).at(-1) ?? null);
           }}
           onJump={selectOne}
-          onClearSelection={() => {
-            setSelectedPaths(new Set());
-            setLastSelectedPath(null);
-          }}
+          onClearSelection={clearSelection}
           onOpen={(entry) => void handleOpenEntry(entry)}
           onSortChange={(sort) => updateView({ sort })}
           onContextMenu={(event, entry) => {
