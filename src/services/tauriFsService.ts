@@ -1,4 +1,4 @@
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   CopyDecision,
@@ -79,8 +79,11 @@ export class TauriFileSystemService implements IFileSystemService {
   deleteEntries(
     paths: string[],
     toTrash: boolean,
+    onProgress?: (completed: number) => void,
   ): Promise<FileOperationResult> {
-    return invoke<FileOperationResult>("delete_entries", { paths, toTrash });
+    return invoke<FileOperationResult>("delete_entries", {
+      paths, toTrash, onProgress: new Channel<number>(onProgress),
+    });
   }
 
   resolveCopyConflicts(decisions: CopyDecision[]): Promise<FileOperationResult> {

@@ -33,7 +33,7 @@ export interface IFileSystemService {
   createFolder(parentPath: string, name: string): Promise<FileOperationResult>;
   createTextFile(parentPath: string, name: string): Promise<FileOperationResult>;
   renameEntry(path: string, newName: string): Promise<FileOperationResult>;
-  deleteEntries(paths: string[], toTrash: boolean): Promise<FileOperationResult>;
+  deleteEntries(paths: string[], toTrash: boolean, onProgress?: (completed: number) => void): Promise<FileOperationResult>;
   restoreEntry?(id: string): Promise<void>;
   resolveCopyConflicts(decisions: CopyDecision[]): Promise<FileOperationResult>;
   copyEntries(

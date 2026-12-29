@@ -10,6 +10,7 @@ import type { SkinConfig } from "@/types/skin";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { FileDropOverlay } from "@/components/FileDropOverlay";
+import { RecycleToast, useRecycleTasks } from "@/components/RecycleProgress";
 import { CopyConflictDialog, useCopyConflicts } from "@/components/CopyConflictDialog";
 import { createFileSystemService, isTauriRuntime } from "@/services/fsService";
 import {
@@ -229,6 +230,7 @@ function useExplorerWindow(initialPath: string, initialSkins: SkinLibrary, initi
   const didAutoSelectRef = useRef(false);
   const [recycleVersion, setRecycleVersion] = useState(0);
   const invalidateRecycleBin = useCallback(() => setRecycleVersion((v) => v + 1), []);
+  const deletion = useRecycleTasks(fs, invalidateRecycleBin, notify);
   useEffect(() => {
     if (fs.backendKind !== "tauri") return;
     const subscription = listen("recycle-bin-changed", invalidateRecycleBin)
@@ -428,7 +430,7 @@ function useExplorerWindow(initialPath: string, initialSkins: SkinLibrary, initi
     navigateTo, goBack, goForward, fs, notify, drives, quickAccess, didAutoSelectRef,
     openTab, pinBusy, setPinned, refreshQuickAccess,
     previewOpen, setPreviewOpen, sidebarWidth, sidebarScrollTop, previewWidth, startResize,
-    clipboard, setClipboard, cutPaths, handleUseAsWallpaper, invalidateRecycleBin, recycleVersion,
+    clipboard, setClipboard, cutPaths, handleUseAsWallpaper, invalidateRecycleBin, recycleVersion, deletion,
     autoRename, toggleAutoRename, qqOnly, changeRenameScope, autostart, savingStartup, toggleAutostart,
     winE, savingWinE, toggleWinE,
     folderDefault, savingFolderDefault, toggleFolderDefault,
@@ -491,8 +493,9 @@ export function App({ initialPath = INITIAL_PATH, initialSkins, initialFolders =
       {shared.fs.backendKind === "tauri" && isTauriRuntime() && <FileDropOverlay shared={shared} />}
       {shared.prompt && <CopyConflictDialog key={shared.prompt.id} prompt={shared.prompt} />}
 
-      {toasts.length > 0 && (
+      {(toasts.length > 0 || shared.deletion.tasks.length > 0) && (
         <div className="ruri-toast-stack" aria-live="polite">
+          {shared.deletion.tasks.map(task => <RecycleToast key={task.id} task={task} />)}
           {toasts.map((t) => (
             <div key={t.id} className={`ruri-toast is-${t.tone}`}>
               {t.message}

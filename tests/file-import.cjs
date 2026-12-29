@@ -28,6 +28,15 @@ function simulateTauri() {
         case "plugin:event|unlisten":
         case "watch_directory":
         case "apply_window_material": return;
+        case "delete_entries": {
+          const { paths, toTrash, onProgress } = args;
+          window.calls.push({ command, args: { paths, toTrash } });
+          window.reportCompleted = n => onProgress.onmessage(n);
+          const count = await new Promise(resolve => { window.finishDeletion = resolve; });
+          const affectedPaths = paths.slice(0, count);
+          window.samples = window.samples.filter(name => !affectedPaths.includes(window.listedPath + "\\" + name));
+          return { ok: count === paths.length, affectedPaths, error: "临时文件被占用" };
+        }
         case "plugin:path|resolve_directory": return "C:\\Samples";
         case "get_drives": return [{ id: "D", label: "资料", mountPoint: "D:\\", totalBytes: 1000, availableBytes: 700 }];
         case "open_disk_analysis":
@@ -586,6 +595,44 @@ async function checkConflicts(browser, url) {
   await page.close();
 }
 
+async function checkDeleteProgress(browser, url) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(simulateTauri);
+  await page.goto(url);
+  const rows = page.locator(".ruri-file-row");
+  await rows.first().waitFor();
+  await page.evaluate(() => {
+    window.samples = ["images", "one.txt", "two.txt", "three.txt"];
+    window.refresh();
+  });
+  await rows.nth(3).waitFor();
+  await rows.nth(1).click();
+  await rows.nth(3).click({ modifiers: ["Shift"] });
+  await page.keyboard.press("Delete");
+  const bar = page.getByRole("progressbar");
+  await bar.waitFor();
+  assert.equal(await bar.getAttribute("aria-valuemax"), "3");
+  await page.evaluate(() => { window.reportCompleted(1); window.refresh(); });
+  await page.waitForSelector('[role="progressbar"][aria-valuenow="1"]');
+  await page.keyboard.press("Delete");
+  assert.equal(await page.evaluate(() => window.calls.filter(c => c.command === "delete_entries").length), 1);
+  await page.evaluate(() => window.finishDeletion(2));
+  await page.getByText(/临时文件被占用/).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll(".ruri-file-row").length === 2);
+  await bar.waitFor({ state: "hidden" });
+  await rows.last().click({ button: "right" });
+  await page.getByRole("menuitem", { name: /删除到回收站/ }).click();
+  await bar.waitFor();
+  assert.equal(await bar.getAttribute("aria-valuenow"), null);
+  await page.evaluate(() => window.finishDeletion(1));
+  await page.waitForSelector('[role="progressbar"][aria-valuenow="1"]');
+  await page.waitForFunction(() => document.querySelectorAll(".ruri-file-row").length === 1);
+  await bar.waitFor({ state: "hidden" });
+  console.log("Batch and single deletion feedback, duplicate suppression, partial failure and refresh passed");
+  await page.close();
+}
+
 async function checkProgress(browser, url) {
   const page = await browser.newPage({ viewport: { width: 470, height: 318 } });
   await page.addInitScript(() => {
@@ -624,6 +671,7 @@ async function checkProgress(browser, url) {
     const page = await browser.newPage({ viewport: { width: 960, height: 620 }, deviceScaleFactor: 1.5 });
     page.setDefaultTimeout(4500);
     await checkProgress(browser, server.resolvedUrls.local[0]);
+    await checkDeleteProgress(browser, server.resolvedUrls.local[0]);
     await checkConflicts(browser, server.resolvedUrls.local[0]);
     await check(page, server.resolvedUrls.local[0]);
   } finally {

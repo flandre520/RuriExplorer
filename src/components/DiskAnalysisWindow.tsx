@@ -5,6 +5,7 @@ import {
   LoaderCircle, LocateFixed, PanelsTopLeft, RefreshCw, Square, Trash2,
 } from "lucide-react";
 import { Popup } from "./ContextMenu";
+import { RecycleProgress } from "./RecycleProgress";
 import { formatBytes } from "@/utils/format";
 import { treemap, type Tile, type UsageItem } from "@/utils/treemap";
 import "@/styles/diskAnalysis.css";
@@ -41,7 +42,8 @@ function RecycleDialog({ target, onCancel, onDeleted }: {
   target: DiskTarget; onCancel: () => void; onDeleted: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [pending, setPending] = useState(false);
+  const [phase, setPhase] = useState<"idle" | "deleting" | "refreshing">("idle");
+  const pending = phase !== "idle";
   const [error, setError] = useState("");
   useLayoutEffect(() => {
     const node = dialog.current!;
@@ -50,12 +52,13 @@ function RecycleDialog({ target, onCancel, onDeleted }: {
   }, []);
   const recycle = async () => {
     if (pending) return;
-    setPending(true);
+    setPhase("deleting");
     try {
       await invoke("recycle_disk_item", { folder: target.folder, index: target.index, expected: target.path });
+      setPhase("refreshing");
       onDeleted();
     } catch (err) {
-      setPending(false);
+      setPhase("idle");
       setError(String(err));
     }
   };
@@ -67,11 +70,12 @@ function RecycleDialog({ target, onCancel, onDeleted }: {
       <h2 id="usage-delete-title"><Trash2 size={18} />移到回收站？</h2>
       <div className="ruri-organize-path"><Icon size={16} /><span>{target.path}</span></div>
       <p>统计大小 {formatBytes(target.item.bytes)}。{isDir && "文件夹及其中的全部内容都会移到回收站，包括未统计的项目。"}</p>
+      {pending && <RecycleProgress completed={0} total={1} done={phase === "refreshing"} />}
       {error && <strong role="alert" className="is-warning">{error}</strong>}
       <footer>
         <button className="ruri-btn-secondary" disabled={pending} onClick={onCancel}>取消</button>
         <button className="ruri-btn-primary is-destructive" disabled={pending || !!error} onClick={() => void recycle()}>
-          {pending ? "正在移动…" : "移到回收站"}
+          {phase === "refreshing" ? "正在更新占比…" : pending ? "正在移动…" : "移到回收站"}
         </button>
       </footer>
     </dialog>
@@ -146,9 +150,13 @@ export function DiskAnalysisWindow() {
         if (stale) return;
         if (!folder) setRootPath(next.path);
         setReport(next);
+        setConfirm(null);
         if (!next.done) timer = window.setTimeout(read, 300);
       } catch (err) {
-        if (!stale) fail(err);
+        if (!stale) {
+          setConfirm(null);
+          fail(err);
+        }
       }
     };
     void read();
@@ -248,7 +256,6 @@ export function DiskAnalysisWindow() {
     if (confirm.folder === folder && count && page === nextPage) {
       revealRow.current = Math.min(confirm.index, count - 1);
     }
-    setConfirm(null);
     change(trail, nextPage);
     setRun(n => n + 1);
   };

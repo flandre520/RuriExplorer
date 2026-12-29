@@ -164,12 +164,13 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
     setOpenedToken(0);
   }, [active, dirty, loading, dirError, openedToken, tab.external, notify]);
 
+  const deleting = shared.deletion.tasks.some(task => !task.done && task.key === pathKey(currentPath));
   useEffect(() => {
-    if (active && dirty) {
+    if (active && dirty && (!deleting || requestId.current === 0)) {
       setDirty(false);
       void refreshDirectory(currentPath, true);
     }
-  }, [active, dirty, currentPath, refreshDirectory]);
+  }, [active, dirty, deleting, currentPath, refreshDirectory]);
 
   useEffect(() => {
     if (!active) {
@@ -512,19 +513,10 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
     }
   };
 
-  const handleDeleteSelected = useCallback(async () => {
-    if (selectedPaths.size === 0) return;
-    const targets = Array.from(selectedPaths);
-    const res = await fs.deleteEntries(targets, true);
-    if (!res.ok) {
-      notify(res.error ?? "删除失败", "error");
-      return;
-    }
-    setSelectedPaths(new Set());
-    invalidateRecycleBin();
-    await refreshDirectory(currentPath);
-    notify(`已移入回收站（${targets.length} 项）`, "info");
-  }, [currentPath, fs, notify, refreshDirectory, selectedPaths, invalidateRecycleBin]);
+  const handleDeleteSelected = useCallback(() => {
+    if (deleting || recycleBin || !selectedPaths.size) return;
+    void shared.deletion.recycle(currentPath, Array.from(selectedPaths), () => setDirty(true));
+  }, [currentPath, deleting, recycleBin, selectedPaths, shared.deletion.recycle]);
 
   const menuError = useCallback((err: unknown) => notify(String(err), "error"), [notify]);
   const dragFiles = (entry: FileEntry) => {
@@ -742,7 +734,7 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
         setRenameTarget({ path: primarySelectedEntry.path });
       } else if (e.key === "Delete" && selectedPaths.size > 0) {
         e.preventDefault();
-        void handleDeleteSelected();
+        if (!e.repeat) handleDeleteSelected();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
         e.preventDefault();
         void stageClipboard("copy");
@@ -976,7 +968,8 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
           onCut={() => void stageClipboard("cut")}
           onPaste={() => void handlePaste(contextMenu.target?.isDir ? contextMenu.target.path : currentPath)}
           onRename={(entry) => setRenameTarget({ path: entry.path })}
-          onDelete={() => void handleDeleteSelected()}
+          onDelete={handleDeleteSelected}
+          deleting={deleting}
           onNewFolder={() => void handleCreate()}
           onNewText={() => void handleCreate(true)}
           onUseAsWallpaper={(entry) => {

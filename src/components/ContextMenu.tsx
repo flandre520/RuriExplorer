@@ -51,6 +51,7 @@ interface ContextMenuProps {
   onShellPaste: (result: FileOperationResult, destination: string) => void;
   onRename: (entry: FileEntry) => void;
   onDelete: () => void;
+  deleting: boolean;
   onNewFolder: () => void;
   onNewText: () => void;
   onUseAsWallpaper: (entry: FileEntry) => void;
@@ -205,7 +206,8 @@ export function ContextMenu(props: ContextMenuProps) {
       addAnalysis();
       add({ ...terminal, disabled: !single });
     }
-    add({ id: "delete", label: "删除到回收站", icon: Trash2, section: "actions", shortcut: "Del", run: props.onDelete });
+    add({ id: "delete", label: "删除到回收站", icon: Trash2, section: "actions", shortcut: "Del",
+      disabled: props.deleting, run: props.onDelete });
   }
 
   if (native) {

@@ -238,9 +238,22 @@ fn safe_mutations() {
     assert!(moved.ok, "{:?}", moved.error);
     assert!(folder.join("c - 副本.txt").exists());
     assert!(!copy.join("c.txt").exists());
-    let result = block_on(delete_entries(vec![display(&copy), display(&copy)], false)).unwrap();
+    let (sent, received) = std::sync::mpsc::channel();
+    let progress = tauri::ipc::Channel::new(move |message| {
+        if let tauri::ipc::InvokeResponseBody::Json(value) = message {
+            sent.send(value).unwrap();
+        }
+        Ok(())
+    });
+    let result = block_on(delete_entries(
+        vec![display(&copy), display(&copy)],
+        false,
+        progress,
+    ))
+    .unwrap();
     assert!(!result.ok);
     assert_eq!(result.affected_paths, vec![display(&copy)]);
+    assert_eq!(received.try_iter().collect::<Vec<_>>(), ["1"]);
     assert!(!copy.exists());
 }
 

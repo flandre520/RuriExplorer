@@ -718,7 +718,7 @@ export class MockFileSystemService implements IFileSystemService {
     return { ok: true, affectedPaths: [nextPath] };
   }
 
-  async deleteEntries(paths: string[], _toTrash: boolean): Promise<FileOperationResult> {
+  async deleteEntries(paths: string[], _toTrash: boolean, onProgress?: (completed: number) => void): Promise<FileOperationResult> {
     const affected: string[] = [];
     for (const raw of paths) {
       const norm = normalizePath(raw).toLowerCase();
@@ -729,6 +729,7 @@ export class MockFileSystemService implements IFileSystemService {
         }
       }
       affected.push(raw);
+      onProgress?.(affected.length);
     }
     return { ok: true, affectedPaths: affected };
   }

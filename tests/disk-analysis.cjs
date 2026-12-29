@@ -18,6 +18,10 @@ function simulate() {
     async invoke(command, args) {
       window.requests.push({ command, args });
       if (command === "disk_report") {
+        if (window.delayRefresh) {
+          window.delayRefresh = false;
+          await new Promise(resolve => { window.finishRefresh = resolve; });
+        }
         const dir = folders.find(item => item.folder === args.folder);
         const items = dir?.children || folders;
         const pageSize = window.smallPages ? 3 : 100;
@@ -41,6 +45,10 @@ function simulate() {
       if (command === "reveal_disk_item") return;
       if (command === "recycle_disk_item") {
         if (window.failRecycle) throw Error("测试拒绝访问");
+        if (window.delayDelete) {
+          window.delayDelete = false;
+          await new Promise(resolve => { window.finishDelete = resolve; });
+        }
         const dir = folders.find(item => item.folder === args.folder);
         const items = dir?.children || folders;
         const target = items[args.index];
@@ -96,7 +104,21 @@ async function checkMenus(page) {
   await dialog.waitFor({ state: "hidden" });
   assert.equal(await page.evaluate(() => window.requests.some(r => r.command === "recycle_disk_item")), false);
   await remove(child);
-  await confirm();
+  await page.evaluate(() => { window.delayDelete = window.delayRefresh = true; });
+  await button("移到回收站").click();
+  const bar = dialog.getByRole("progressbar");
+  await bar.waitFor();
+  assert.equal(await bar.getAttribute("aria-valuenow"), null);
+  assert.ok(await button("正在移动…").isDisabled());
+  await page.keyboard.press("Escape");
+  assert.ok(await dialog.isVisible());
+  assert.equal((await last()).command, "recycle_disk_item");
+  await page.evaluate(() => window.finishDelete());
+  await page.waitForFunction(() => !!window.finishRefresh);
+  assert.equal(await bar.getAttribute("aria-valuenow"), "1");
+  assert.ok(await button("正在更新占比…").isDisabled());
+  await page.evaluate(() => window.finishRefresh());
+  await dialog.waitFor({ state: "hidden" });
   await page.getByText("650 MB", { exact: true }).waitFor();
   assert.equal(await child.count(), 0);
   assert.match(await row("旅行照片").innerText(), /38.5%/);

@@ -8,7 +8,7 @@ use windows_sys::Win32::{
 
 pub(super) async fn batch(
     paths: Vec<String>,
-    action: impl Fn(&Path) -> io::Result<PathBuf> + Send + 'static,
+    mut action: impl FnMut(&Path) -> io::Result<PathBuf> + Send + 'static,
 ) -> Result<FileOperationResult, String> {
     blocking(move || run_batch(paths, String::as_str, |path, _| action(path).map(Some))).await
 }

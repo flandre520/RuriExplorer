@@ -308,8 +308,23 @@ pub async fn rename_entry(path: String, new_name: String) -> Result<FileOperatio
 pub async fn delete_entries(
     paths: Vec<String>,
     to_trash: bool,
+    on_progress: tauri::ipc::Channel<usize>,
 ) -> Result<FileOperationResult, String> {
-    operations::batch(paths, move |src| operations::delete(src, to_trash)).await
+    let total = paths.len();
+    let mut completed = 0;
+    let mut last = Instant::now();
+    operations::batch(paths, move |src| {
+        let target = operations::delete(src, to_trash)?;
+        completed += 1;
+        // Publish only completed top-level items. The Shell moves a whole
+        // directory as one operation and does not report byte progress.
+        if completed == 1 || completed == total || last.elapsed().as_millis() >= 80 {
+            let _ = on_progress.send(completed);
+            last = Instant::now();
+        }
+        Ok(target)
+    })
+    .await
 }
 
 #[tauri::command]
