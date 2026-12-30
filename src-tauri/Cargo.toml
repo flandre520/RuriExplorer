@@ -1,6 +1,6 @@
 [package]
 name = "ruri-explorer"
-version = "0.3.4"
+version = "0.3.5"
 description = "RuriExplorer - Lightweight skinnable Windows file explorer"
 authors = ["RuriExplorer"]
 license = "MIT"
