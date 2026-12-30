@@ -22,6 +22,9 @@ async function check(page) {
         modifiedAt: 1, createdAt: 1, isHidden: false, isReadonly: false,
       }));
       if (window.delayRead) {
+        // Fire the watcher in the same batch that starts this read. A second
+        // request must be able to finish before the original promise resolves.
+        if (window.delayRead === "watcher") window.refresh();
         window.delayRead = false;
         await new Promise(resolve => { window.resumeRead = resolve; });
       }
@@ -116,10 +119,9 @@ async function check(page) {
   await button("缩略图网格").click();
   const search = page.locator(".ruri-search-input");
   await search.fill("folder0");
-  await page.evaluate(() => { window.delayRead = true; });
+  await page.evaluate(() => { window.delayRead = "watcher"; });
   await rename("folder0", "Zulu");
   await page.waitForFunction(() => !!window.resumeRead);
-  await page.evaluate(() => window.refresh());
   await checkVisible("Zulu");
   await page.evaluate(() => window.resumeRead());
   assert.equal(await search.inputValue(), "");

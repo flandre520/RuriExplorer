@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { ClipboardPayload, FileEntry, FileOperationResult, FilePreviewData } from "@/types/explorer";
 import type { ExplorerWindow, WindowTab } from "@/App";
@@ -139,17 +139,21 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
 
   // Mark background tabs stale without scanning them. Switching tabs alone
   // doesn't invalidate a listing, even if its first request is still in flight.
-  const [dirty, setDirty] = useState(false);
+  // A watcher may run in the same React batch as the start of a read.
+  // A boolean can coalesce false -> true back to true and lose the next read.
+  const [revision, markDirty] = useReducer((n: number) => n + 1, 0);
+  const [startedRevision, setStartedRevision] = useState(0);
+  const dirty = revision !== startedRevision;
   // Do not touch disks or network shares for restored tabs until first shown.
   const [visited, setVisited] = useState(active);
   useEffect(() => { if (active) setVisited(true); }, [active]);
   const refreshAndReveal = useCallback((paths: string[], token = 0) => {
     pendingReveal.current = { paths: new Set(paths.map(pathKey)), token };
-    setDirty(true);
+    markDirty();
   }, []);
   const binVersion = recycleBin ? recycleVersion : 0;
   useEffect(() => {
-    setDirty(true);
+    markDirty();
   }, [showHidden, binVersion]);
 
   useEffect(() => {
@@ -170,10 +174,10 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
   const deleting = shared.deletion.tasks.some(task => !task.done && task.key === pathKey(currentPath));
   useEffect(() => {
     if (active && dirty && (!deleting || requestId.current === 0)) {
-      setDirty(false);
+      setStartedRevision(revision);
       void refreshDirectory(currentPath, true);
     }
-  }, [active, dirty, deleting, currentPath, refreshDirectory]);
+  }, [active, dirty, revision, deleting, currentPath, refreshDirectory]);
 
   useEffect(() => {
     if (!active) {
@@ -189,7 +193,7 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
     let closed = false;
     let stop: (() => void) | undefined;
     fs.watchDirectory(currentPath, () => {
-      if (!closed) setDirty(true);
+      if (!closed) markDirty();
     }).then((unlisten) => {
       if (closed) unlisten();
       else stop = unlisten;
@@ -544,7 +548,7 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
 
   const handleDeleteSelected = useCallback(() => {
     if (deleting || recycleBin || !selectedPaths.size) return;
-    void shared.deletion.recycle(currentPath, Array.from(selectedPaths), () => setDirty(true));
+    void shared.deletion.recycle(currentPath, Array.from(selectedPaths), markDirty);
   }, [currentPath, deleting, recycleBin, selectedPaths, shared.deletion.recycle]);
 
   const menuError = useCallback((err: unknown) => notify(String(err), "error"), [notify]);
@@ -957,7 +961,7 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
         onRenameSelected={renaming || renameTarget || loading ? undefined : renameSelected}
         onOrganizeError={message => notify(message, "error")}
         onOrganized={(recycled) => {
-          setDirty(true);
+          markDirty();
           if (recycled) invalidateRecycleBin();
         }}
         totalCount={entries.length}
