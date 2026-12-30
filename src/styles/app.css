@@ -914,6 +914,12 @@ textarea {
   padding: 8px 10px 16px;
 }
 
+/* Reserve the gutter while measuring the first card. Adding the remaining
+   scroll height must not change the column count or the saved tab position. */
+.ruri-viewport-scroll:has(.ruri-grid-list, .ruri-compact-list) {
+  scrollbar-gutter: stable;
+}
+
 .ruri-selection-box {
   position: absolute;
   pointer-events: none;
@@ -964,21 +970,25 @@ textarea {
   font-size: 13px;
 }
 
-/* Details Mode */
-.ruri-details-list {
+/* File rows reserve their full scroll height while CSS resolves the columns. */
+.ruri-file-list {
   position: relative;
-  row-gap: 2px;
   overflow-anchor: none;
 }
-.ruri-details-list > .ruri-file-group,
-.ruri-details-list > .ruri-file-row {
+.ruri-file-list > .ruri-file-group,
+.ruri-file-list > [role="option"] {
   position: absolute;
   left: 0;
   right: 0;
 }
-.ruri-details-list > .ruri-file-group {
+.ruri-file-list > .ruri-file-group {
   white-space: nowrap;
   overflow: hidden;
+}
+
+/* Details Mode */
+.ruri-details-list {
+  row-gap: 2px;
 }
 
 .ruri-file-row {
@@ -1161,10 +1171,15 @@ textarea {
 }
 
 .ruri-grid-caption {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-rows: 1lh auto;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   min-width: 0;
+}
+.ruri-grid-caption .ruri-inline-rename {
+  width: 100%;
+  align-self: center;
 }
 .ruri-grid-sub {
   font-size: 11px;
@@ -1175,7 +1190,7 @@ textarea {
 /* Compact Mode */
 .ruri-compact-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
   gap: 3px 8px;
 }
 

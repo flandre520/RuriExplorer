@@ -2,12 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import type { FileEntry } from "@/types/explorer";
 import { isFileNavigationKey } from "@/utils/fileNavigation";
-import { revealDetail, type DetailsLayout } from "@/utils/detailsLayout";
+import { revealFile, type FileLayout } from "@/utils/fileLayout";
 
 interface Props {
   inputRef: React.RefObject<HTMLInputElement | null>;
   listRef: React.RefObject<HTMLDivElement | null>;
-  layout: DetailsLayout | null;
+  layout: FileLayout | null;
   entries: FileEntry[];
   current: number;
   selectedPaths: Set<string>;
@@ -71,13 +71,7 @@ export function FileNameJump({ inputRef, listRef, layout, entries, current, sele
     // The flattened list follows the same group and sort order as the options.
     const list = listRef.current;
     if (list && layout) {
-      setAbove(revealDetail(list, layout, index) > list.clientHeight / 2);
-      return;
-    }
-    const row = list?.querySelectorAll<HTMLElement>('[role="option"]')[index];
-    if (row && list) {
-      row.scrollIntoView({ block: "nearest", inline: "nearest" });
-      setAbove(row.getBoundingClientRect().top > list.getBoundingClientRect().top + list.clientHeight / 2);
+      setAbove(revealFile(list, layout, index) > list.clientHeight / 2);
     }
   }
 

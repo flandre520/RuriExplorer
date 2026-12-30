@@ -1,5 +1,5 @@
 import type { FileEntry } from "@/types/explorer";
-import type { DetailsLayout } from "./detailsLayout";
+import type { FileLayout } from "./fileLayout";
 
 // The details row spans the whole pane. Leave its unused space available
 // for selection without taking drags away from icons, names or selected rows.
@@ -14,20 +14,26 @@ export function canStartBox(target: Element) {
 export function beginBoxSelection(
   list: HTMLElement, down: PointerEvent, entries: FileEntry[], selected: Set<string>,
   onStart: () => void, onCommit: (paths: Set<string>) => void,
-  layout: DetailsLayout | null,
+  layout: FileLayout,
 ) {
   const bounds = list.getBoundingClientRect();
   const startX = down.clientX - bounds.left + list.scrollLeft;
   const startY = down.clientY - bounds.top + list.scrollTop;
-  const content = layout && list.querySelector<HTMLElement>(".ruri-details-list");
   const controller = new AbortController();
   const { signal } = controller;
   const box = document.createElement("div");
   box.className = "ruri-selection-box";
   let frame = 0;
   let pointer = down;
-  let rows: ReturnType<typeof measure> | undefined;
-  let first = 0, end = 0;
+  let started = false;
+  let first = 0, end = 0, left = 0, right = 0;
+
+  function hit(index: number) {
+    if (index < first || index >= end) return false;
+    const { column } = layout.rowAt(index);
+    const x = layout.left + column * (layout.width + layout.columnGap);
+    return x <= right && x + layout.width >= left;
+  }
 
   function active(initial: boolean, hit: boolean) {
     return down.ctrlKey || down.metaKey ? hit !== initial : hit || (down.shiftKey && initial);
@@ -35,28 +41,16 @@ export function beginBoxSelection(
 
   // Preview only mounted rows. The committed selection also includes rows
   // scrolled out of the window since the gesture started.
-  function previewDetails(reset: boolean) {
+  function preview(reset: boolean) {
     for (const node of list.querySelectorAll<HTMLElement>("[aria-posinset]")) {
       const index = Number(node.ariaPosInSet) - 1;
       const initial = node.ariaSelected === "true";
-      node.classList.toggle("is-selected", reset ? initial : active(initial, index >= first && index < end));
+      node.classList.toggle("is-selected", reset ? initial : active(initial, hit(index)));
     }
   }
 
-  // Measure once per gesture. Preview only the changed rows so large grids
-  // don't rerender or request a new file preview on every pointer move.
-  function measure() {
-    return Array.from(list.querySelectorAll<HTMLElement>('[role="option"]'), (node, i) => {
-      const path = entries[i].path;
-      const left = node.offsetLeft, top = node.offsetTop;
-      const initial = selected.has(path);
-      return { node, path, left, top, right: left + node.offsetWidth, bottom: top + node.offsetHeight,
-        initial, active: initial };
-    });
-  }
-
   function draw(scroll: boolean) {
-    if (!rows) return;
+    if (!started) return;
     const x = pointer.clientX - bounds.left;
     const y = pointer.clientY - bounds.top;
     if (scroll) {
@@ -68,26 +62,18 @@ export function beginBoxSelection(
     }
     const endX = list.scrollLeft + Math.max(0, Math.min(list.clientWidth, x));
     const endY = list.scrollTop + Math.max(0, Math.min(list.clientHeight, y));
-    const left = Math.min(startX, endX), right = Math.max(startX, endX);
+    left = Math.min(startX, endX);
+    right = Math.max(startX, endX);
     const top = Math.min(startY, endY), bottom = Math.max(startY, endY);
     Object.assign(box.style, { left: left + "px", top: top + "px",
       width: right - left + "px", height: bottom - top + "px" });
-    if (layout && content) {
-      first = layout.firstAt(top);
-      end = layout.firstAt(bottom);
-      if (end < layout.count && layout.top(end) <= bottom) end++;
-      if (right < content.offsetLeft || left > content.offsetLeft + content.offsetWidth) end = first;
-      previewDetails(false);
-      return;
+    first = layout.firstAt(top);
+    end = layout.firstAt(bottom);
+    if (end < layout.count) {
+      const row = layout.rowAt(end);
+      if (row.top <= bottom) end = row.end;
     }
-    for (const row of rows) {
-      const hit = row.left <= right && row.right >= left && row.top <= bottom && row.bottom >= top;
-      const next = active(row.initial, hit);
-      if (next !== row.active) {
-        row.active = next;
-        row.node.classList.toggle("is-selected", next);
-      }
-    }
+    preview(false);
   }
 
   function schedule() {
@@ -99,24 +85,18 @@ export function beginBoxSelection(
     controller.abort();
     cancelAnimationFrame(frame);
     if (list.hasPointerCapture(down.pointerId)) list.releasePointerCapture(down.pointerId);
-    if (!rows) return;
+    if (!started) return;
     if (commit) draw(false);
     box.remove();
+    preview(true);
+    if (!commit) return;
     const paths = new Set<string>();
-    if (layout) {
-      previewDetails(true);
-      if (commit) {
-        entries.forEach(({ path }, i) => {
-          if (active(selected.has(path), i >= first && i < end)) paths.add(path);
-        });
-      }
+    const keep = down.ctrlKey || down.metaKey || down.shiftKey;
+    for (let i = keep ? 0 : first; i < (keep ? entries.length : end); i++) {
+      const path = entries[i].path;
+      if (active(selected.has(path), hit(i))) paths.add(path);
     }
-    for (const row of rows) {
-      if (row.initial !== row.active) row.node.classList.toggle("is-selected", row.initial);
-      if (commit && row.active) paths.add(row.path);
-    }
-    rows = undefined;
-    if (commit) onCommit(paths);
+    onCommit(paths);
   }
 
   const cancel = () => finish(false);
@@ -125,13 +105,13 @@ export function beginBoxSelection(
     if (e.pointerId !== down.pointerId) return;
     if (!(e.buttons & 1)) return cancel();
     pointer = e;
-    if (!rows) {
+    if (!started) {
       if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < 5) return;
       onStart();
       // Capture on the persistent scroller only after a drag, so simple
       // clicks still go to the original file even in empty columns.
       list.setPointerCapture(down.pointerId);
-      rows = layout ? [] : measure();
+      started = true;
       list.append(box);
     }
     schedule();

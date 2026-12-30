@@ -63,7 +63,7 @@ async function check(page) {
       const selected = rows.filter(row => row.getAttribute("aria-selected") === "true");
       const bounds = list.getBoundingClientRect();
       return {
-        indices: selected.map(row => row.ariaPosInSet ? Number(row.ariaPosInSet) - 1 : rows.indexOf(row)),
+        indices: selected.map(row => Number(row.ariaPosInSet) - 1),
         left: selected[0]?.offsetLeft,
         top: list.scrollTop,
         remaining: list.scrollHeight - list.clientHeight - list.scrollTop,
@@ -95,8 +95,8 @@ async function check(page) {
   };
   const ime = await page.context().newCDPSession(page);
   const mouse = page.mouse;
-  const selection = () => options.evaluateAll(rows => rows.flatMap((node, i) =>
-    node.getAttribute("aria-selected") === "true" ? [node.ariaPosInSet ? Number(node.ariaPosInSet) - 1 : i] : []));
+  const selection = () => options.evaluateAll(rows => rows.flatMap(node =>
+    node.getAttribute("aria-selected") === "true" ? [Number(node.ariaPosInSet) - 1] : []));
   const checkAll = async () => {
     assert.match(await page.locator(".ruri-status-selected").textContent(), /已选择 1762 项/);
     assert.equal((await selection()).length, await options.count());
@@ -116,6 +116,7 @@ async function check(page) {
     await navigate("Home");
     const cols = await options.evaluateAll(rows => rows.findIndex(el => el.offsetTop > rows[0].offsetTop));
     assert.ok(mode === "详细列表" ? cols === 1 : cols > 1);
+    assert.ok(await options.count() < 150, mode + " should only mount the visible window and buffer");
     assert.deepEqual((await navigate("ArrowUp")).indices, [0]);
     assert.deepEqual((await navigate("ArrowRight")).indices, [1]);
     assert.deepEqual((await navigate("ArrowDown")).indices, [1 + cols]);
@@ -147,6 +148,23 @@ async function check(page) {
       await mouse.up();
       assert.equal(await page.locator(".ruri-selection-box").count(), 0);
       assert.deepEqual(await selection(), [0, cols]);
+    } else {
+      // Select only the first column while scrolling far enough to recycle
+      // the starting row. The committed range must include offscreen files.
+      const panel = await viewport.boundingBox();
+      await mouse.move(...from);
+      await mouse.down();
+      await mouse.move(to[0], panel.y + panel.height - 2, { steps: 4 });
+      const origin = viewport.locator('[aria-posinset="1"]');
+      await origin.waitFor({ state: "detached" });
+      await mouse.up();
+      const indices = await selection();
+      assert.ok(indices.length > 1 && indices.every(index => index % cols === 0));
+      assert.ok((await page.locator(".ruri-status-selected").textContent())
+        .includes("已选择 " + (indices.at(-1) / cols + 1) + " 项"));
+      await viewport.evaluate(list => { list.scrollTop = 0; });
+      await origin.waitFor();
+      assert.deepEqual((await selection()).slice(0, 2), [0, cols]);
     }
     await options.first().click();
     assert.ok(await jump.evaluate(el => el === document.activeElement));
@@ -176,6 +194,30 @@ async function check(page) {
     await keyboard.press("Backspace");
     assert.equal(await jump.inputValue(), "item170");
     await page.waitForFunction(() => !document.querySelector(".ruri-name-jump-input").value);
+    if (mode !== "详细列表") {
+      const columns = () => viewport.locator('[role="listbox"]').evaluate(el =>
+        getComputedStyle(el).gridTemplateColumns.split(" ").length);
+      const reflow = async change => {
+        const before = await columns();
+        await change();
+        await page.waitForFunction(n => {
+          const list = document.querySelector(".ruri-viewport-scroll");
+          const tracks = getComputedStyle(list.querySelector('[role="listbox"]')).gridTemplateColumns;
+          const rect = list.querySelector('[aria-selected="true"]')?.getBoundingClientRect();
+          const bounds = list.getBoundingClientRect();
+          return tracks.split(" ").length !== n && rect && rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1;
+        }, before);
+        await selected("item1700.txt");
+      };
+      await reflow(() => page.setViewportSize({ width: 960, height: 720 }));
+      await reflow(() => page.setViewportSize({ width: 1390, height: 840 }));
+      if (mode === "缩略图网格") {
+        const scale = page.locator(".ruri-zoom-control input");
+        await reflow(() => scale.press("End"));
+        await reflow(() => scale.press("Home"));
+      }
+      await viewport.focus();
+    }
     await keyboard.type("a");
     await selected("Alpha.txt");
     const home = await navigate("Home");
@@ -198,12 +240,10 @@ async function check(page) {
     assert.deepEqual((await navigate("PageDown")).indices, [1761]);
     const range = await navigate("Shift+PageUp");
     const expected = Array.from({ length: 1762 - prev.indices[0] }, (_, i) => prev.indices[0] + i);
-    if (mode === "详细列表") {
-      assert.equal(range.indices[0], expected[0]);
-      assert.ok((await page.locator(".ruri-status-selected").textContent()).includes("已选择 " + expected.length + " 项"));
-      await viewport.evaluate(list => { list.scrollTop = list.scrollHeight; });
-      await viewport.locator('[aria-posinset="1762"]').waitFor();
-    }
+    assert.equal(range.indices[0], expected[0]);
+    assert.ok((await page.locator(".ruri-status-selected").textContent()).includes("已选择 " + expected.length + " 项"));
+    await viewport.evaluate(list => { list.scrollTop = list.scrollHeight; });
+    await viewport.locator('[aria-posinset="1762"]').waitFor();
     assert.deepEqual(await selection(), expected);
     assert.deepEqual((await navigate("Shift+PageDown")).indices, [1761]);
     await keyboard.press("Alt+a");
@@ -271,6 +311,32 @@ async function check(page) {
   assert.deepEqual((await navigate("PageUp")).indices, [0]);
   await keyboard.press("Alt+a");
   await checkAll();
+  for (const mode of ["缩略图网格", "紧凑多列"]) {
+    await button(mode).click();
+    await navigate("Home");
+    await keyboard.insertText("item1420");
+    await selected("item1420.txt");
+    await keyboard.press("Escape");
+    const end = await navigate("End");
+    assert.ok(end.visible && end.remaining <= 1);
+    assert.deepEqual(end.indices, [1761]);
+    // The preceding group may end with fewer cells than the last group.
+    // Use the nearest actual column on each move across the heading.
+    const neighbor = step => options.evaluateAll((rows, step) => {
+      const current = rows.find(row => row.ariaSelected === "true");
+      const across = rows.filter(row => step * (row.offsetTop - current.offsetTop) > 0);
+      across.sort((a, b) => step * (a.offsetTop - b.offsetTop) ||
+        Math.abs(a.offsetLeft - current.offsetLeft) - Math.abs(b.offsetLeft - current.offsetLeft));
+      return Number(across[0].ariaPosInSet) - 1;
+    }, step);
+    const up = await neighbor(-1);
+    assert.deepEqual((await navigate("ArrowUp")).indices, [up]);
+    const down = await neighbor(1);
+    assert.deepEqual((await navigate("ArrowDown")).indices, [down]);
+    await navigate("End");
+    await navigate("Shift+Home");
+    await checkAll();
+  }
   assert.deepEqual(errors, []);
 }
 

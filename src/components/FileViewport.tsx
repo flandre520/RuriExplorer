@@ -1,6 +1,6 @@
 import { Fragment, memo, useLayoutEffect, useRef } from "react";
-import { revealDetail, type DetailsLayout } from "@/utils/detailsLayout";
-import { useDetailsWindow } from "./useDetailsWindow";
+import { revealFile, type FileLayout } from "@/utils/fileLayout";
+import { useFileWindow } from "./useFileWindow";
 import type { FileGroup } from "@/utils/groupEntries";
 import { ArrowDown, ArrowUp, FolderOpen, SearchX } from "lucide-react";
 import type { FileEntry, SortConfig, SortField, ViewMode } from "@/types/explorer";
@@ -17,7 +17,7 @@ export interface RenameTarget {
 
 interface FileViewportProps {
   scroller: React.RefObject<HTMLDivElement | null>;
-  details: React.RefObject<DetailsLayout | null>;
+  layoutRef: React.RefObject<FileLayout | null>;
   scrollTop: React.RefObject<number>;
   revealSelection: React.RefObject<boolean>;
   fs: IFileSystemService;
@@ -54,7 +54,14 @@ function fileName(entry: FileEntry) {
 
 // Delegate events to the list so unchanged rows keep stable props during
 // selection changes and while the scroll window moves by a few rows.
-const DetailRow = memo(function DetailRow({ entry, fs, top, index, count, selected, cut, editor }: {
+const FileItem = memo(function FileItem({
+  entry, fs, mode, gridScale, recycleBin, showHidden, top, column, index, count, selected, cut, editor,
+}: {
+  mode: ViewMode;
+  gridScale: number;
+  recycleBin: boolean;
+  showHidden: boolean;
+  column: number;
   entry: FileEntry;
   fs: IFileSystemService;
   top: number;
@@ -64,32 +71,71 @@ const DetailRow = memo(function DetailRow({ entry, fs, top, index, count, select
   cut: boolean;
   editor: React.ReactNode;
 }) {
+  const itemClass = mode === "details" ? "ruri-file-row" : mode === "grid" ? "ruri-grid-card" : "ruri-compact-item";
+  const name = editor ?? fileName(entry);
   return (
     <div
-      style={{ top }}
+      style={{ top, gridColumn: mode === "details" ? undefined : (column + 1) + " / span 1" }}
       role="option"
       aria-posinset={index + 1}
       aria-setsize={count}
       aria-selected={selected}
-      className={`ruri-file-row ${selected ? "is-selected" : ""} ${entry.isHidden ? "is-hidden" : ""} ${cut ? "is-cut" : ""}`}
+      className={`${itemClass} ${selected ? "is-selected" : ""} ${entry.isHidden ? "is-hidden" : ""} ${cut ? "is-cut" : ""}`}
       data-drop-path={entry.isDir ? entry.path : undefined}
     >
-      <div className="ruri-cell is-name">
-        <EntryIcon entry={entry} fs={fs} size={17} />
-        {editor ?? fileName(entry)}
-      </div>
-      <div className="ruri-cell is-date">{formatDateTime(entry.modifiedAt)}</div>
-      <div className="ruri-cell is-type">{formatKindLabel(entry.kind, entry.extension)}</div>
-      <div className="ruri-cell is-size">
-        {entry.isDir ? entry.childCount != null ? `${entry.childCount} 项` : "—" : formatBytes(entry.size)}
-      </div>
+      {mode === "details" ? (
+        <>
+          <div className="ruri-cell is-name">
+            <EntryIcon entry={entry} fs={fs} size={17} />
+            {name}
+          </div>
+          <div className="ruri-cell is-date">{formatDateTime(entry.modifiedAt)}</div>
+          <div className="ruri-cell is-type">{formatKindLabel(entry.kind, entry.extension)}</div>
+          <div className="ruri-cell is-size">
+            {entry.isDir ? entry.childCount != null ? `${entry.childCount} 项` : "—" : formatBytes(entry.size)}
+          </div>
+        </>
+      ) : mode === "grid" ? (
+        <>
+          <div className="ruri-grid-thumb">
+            {!recycleBin && (entry.isDir || entry.thumbnailUrl) ? (
+              <GridThumbnail entry={entry} fs={fs} showHidden={showHidden}
+                size={Math.round(gridScale * 0.3)} />
+            ) : (
+              <div className="ruri-grid-icon-wrap">
+                <EntryIcon entry={entry} fs={fs} size={Math.round(gridScale * (hasShellIcon(entry) ? 0.44 : 0.3))} />
+                {entry.extension && !hasShellIcon(entry) && (
+                  <span className="ruri-grid-ext">
+                    {entry.extension.toUpperCase()}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="ruri-grid-caption">
+            {name}
+            <span className="ruri-grid-sub">
+              {entry.isDir
+                ? entry.childCount != null
+                  ? `${entry.childCount} 项`
+                  : "文件夹"
+                : formatBytes(entry.size)}
+            </span>
+          </div>
+        </>
+      ) : (
+        <>
+          <EntryIcon entry={entry} fs={fs} size={16} />
+          {name}
+        </>
+      )}
     </div>
   );
 });
 
 export function FileViewport({
   scroller,
-  details,
+  layoutRef,
   scrollTop,
   revealSelection,
   fs,
@@ -123,8 +169,11 @@ export function FileViewport({
   const pressed = useRef<{ id: number; x: number; y: number; entry: FileEntry } | null>(null);
   const dragged = useRef(false);
   const cancelBox = useRef<(() => void) | undefined>(undefined);
-  const virtual = viewMode === "details" && !error && entries.length > 0;
-  const { layout, indices, setScroll } = useDetailsWindow(scroller, details, groups, virtual, editing);
+  const virtual = !error && entries.length > 0;
+  const previousLayout = useRef<FileLayout | null>(null);
+  const { layout, indices, syncWindow } = useFileWindow(
+    scroller, layoutRef, groups, viewMode, gridScale, virtual, editing,
+  );
   const measuring = virtual && !layout;
   useLayoutEffect(() => () => {
     cancelBox.current?.();
@@ -133,7 +182,7 @@ export function FileViewport({
 
   function prepareBox(e: React.PointerEvent<HTMLDivElement>) {
     const list = e.currentTarget;
-    if (e.button !== 0 || e.pointerType !== "mouse" || renameTarget || !entries.length ||
+    if (e.button !== 0 || e.pointerType !== "mouse" || renameTarget || !layout ||
         !canStartBox(e.target as Element) || e.clientX >= list.getBoundingClientRect().left + list.clientWidth) return;
     cancelBox.current?.();
     cancelBox.current = beginBoxSelection(list, e.nativeEvent, entries, selectedPaths, () => {
@@ -142,7 +191,7 @@ export function FileViewport({
     }, onBoxSelect, layout);
   }
 
-  function detailAt(event: React.SyntheticEvent) {
+  function entryAt(event: React.SyntheticEvent) {
     const row = (event.target as Element).closest("[aria-posinset]");
     return row ? entries[Number(row.ariaPosInSet) - 1] : undefined;
   }
@@ -175,21 +224,32 @@ export function FileViewport({
   useLayoutEffect(() => {
     const list = scroller.current;
     if (!list || measuring) return;
+    const previous = previousLayout.current;
+    previousLayout.current = layout;
+    if (layout && previous && previous.count === layout.count &&
+        (previous.columns !== layout.columns || previous.row !== layout.row || previous.mode !== layout.mode)) {
+      // Keep a visible selection in view through zoom, resizing and mode changes.
+      // Otherwise anchor to the first visible file, not the old pixel offset.
+      const oldScroll = scrollTop.current;
+      const selectedTop = firstSelectedIndex >= 0 ? previous.rowAt(firstSelectedIndex).top : -Infinity;
+      const wasVisible = selectedTop >= oldScroll - 1 && selectedTop + previous.row <= oldScroll + previous.viewport + 1;
+      const anchor = wasVisible ? firstSelectedIndex : Math.min(previous.count - 1, previous.firstAt(oldScroll));
+      if (oldScroll > 0) {
+        const offset = previous.rowAt(anchor).top - oldScroll;
+        list.scrollTop = layout.rowAt(anchor).top - Math.max(1 - layout.row, offset);
+      }
+      if (wasVisible) revealFile(list, layout, anchor);
+    }
     // Consume the request once. Watchers and tab switches preserve user scrolling.
     if (revealSelection.current && !loading) {
       revealSelection.current = false;
-      if (layout) {
-        if (firstSelectedIndex >= 0) revealDetail(list, layout, firstSelectedIndex, true);
-      } else {
-        list.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')
-          ?.scrollIntoView({ block: "center", inline: "nearest" });
-      }
+      if (layout && firstSelectedIndex >= 0) revealFile(list, layout, firstSelectedIndex, true);
     }
-    if (layout && editing >= 0) revealDetail(list, layout, editing);
+    if (layout && editing >= 0) revealFile(list, layout, editing);
     // Sync programmatic jumps before paint, including a shorter filtered list.
     scrollTop.current = list.scrollTop;
-    if (layout) setScroll(list.scrollTop);
-  }, [entries, selectedPaths, firstSelectedIndex, loading, revealSelection, scroller, measuring, layout, editing, setScroll, scrollTop]);
+    if (layout) syncWindow(list.scrollTop);
+  }, [entries, selectedPaths, firstSelectedIndex, loading, revealSelection, scroller, measuring, layout, editing, syncWindow, scrollTop]);
 
   const toggleSort = (field: SortField) => {
     onSortChange({
@@ -308,7 +368,7 @@ export function FileViewport({
         onScroll={e => {
           // During unmount the toolbar may already be gone, changing the scroll limit.
           scrollTop.current = e.currentTarget.scrollTop;
-          if (layout) setScroll(scrollTop.current);
+          if (layout) syncWindow(scrollTop.current);
         }}
         onPointerDownCapture={() => { dragged.current = false; }}
         onPointerDown={prepareBox}
@@ -344,23 +404,26 @@ export function FileViewport({
               </>
             )}
           </div>
-        ) : viewMode === "details" ? (
-          <div className="ruri-details-list" role="listbox" aria-multiselectable="true"
-            style={{ height: layout?.height }}
+        ) : (
+          <div className={`ruri-file-list ruri-${viewMode}-list`} role="listbox" aria-multiselectable="true"
+            style={{
+              height: layout?.height,
+              gridTemplateColumns: viewMode === "grid" ? `repeat(auto-fill, minmax(min(100%, ${gridScale}px), 1fr))` : undefined,
+            }}
             onPointerDown={e => {
-              const entry = detailAt(e);
+              const entry = entryAt(e);
               if (entry) prepareDrag(e, entry);
             }}
             onClick={e => {
-              const entry = detailAt(e);
+              const entry = entryAt(e);
               if (entry) onSelect(entry, e);
             }}
             onDoubleClick={e => {
-              const entry = detailAt(e);
+              const entry = entryAt(e);
               if (entry) onOpen(entry);
             }}
             onContextMenu={e => {
-              const entry = detailAt(e);
+              const entry = entryAt(e);
               if (!entry) return;
               e.preventDefault();
               e.stopPropagation();
@@ -370,112 +433,25 @@ export function FileViewport({
             {virtual && indices.map((index, i) => {
               const entry = entries[index];
               const section = layout?.sectionAt(index);
+              const row = layout?.rowAt(index);
               const group = section?.group ?? groups[0];
               const heading = group.label && (!i || index === section?.start);
               return (
                 <Fragment key={entry.id}>
                   {heading && <div className="ruri-file-group"
-                    style={{ top: layout && section ? section.top - layout.inset - layout.heading : 0 }}>
+                    style={{ top: layout && section ? section.headingTop - layout.inset : 0 }}>
                     {group.label}<span>{group.entries.length}</span>
                   </div>}
-                  <DetailRow entry={entry} fs={fs} index={index} count={entries.length}
-                    top={layout ? layout.top(index) - layout.inset : 0}
+                  <FileItem entry={entry} fs={fs} index={index} count={entries.length}
+                    mode={viewMode} gridScale={gridScale} showHidden={showHidden} recycleBin={recycleBin}
+                    top={layout && row ? row.top - layout.inset : 0} column={row?.column ?? 0}
                     selected={selectedPaths.has(entry.path)} cut={cutPaths.has(entry.path)}
                     editor={index === editing ? renderNameCell(entry) : null} />
                 </Fragment>
               );
             })}
           </div>
-        ) : groups.map(({ label, entries }) => (
-          <Fragment key={label}>
-            {label && <div className="ruri-file-group">{label}<span>{entries.length}</span></div>}
-            {viewMode === "grid" ? (
-              <div
-                className="ruri-grid-list"
-                style={{
-                  gridTemplateColumns: `repeat(auto-fill, minmax(${gridScale}px, 1fr))`,
-                }}
-                role="listbox"
-                aria-multiselectable="true"
-              >
-                {entries.map((entry) => {
-                  const selected = selectedPaths.has(entry.path);
-                  const isCut = cutPaths.has(entry.path);
-                  return (
-                    <div
-                      key={entry.id}
-                      role="option"
-                      aria-selected={selected}
-                      className={`ruri-grid-card ${selected ? "is-selected" : ""} ${entry.isHidden ? "is-hidden" : ""} ${isCut ? "is-cut" : ""}`}
-                      data-drop-path={entry.isDir ? entry.path : undefined}
-                      onPointerDown={e => prepareDrag(e, entry)}
-                      onClick={(e) => onSelect(entry, e)}
-                      onDoubleClick={() => onOpen(entry)}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        onContextMenu(e, entry);
-                      }}
-                    >
-                      <div className="ruri-grid-thumb">
-                        {!recycleBin && (entry.isDir || entry.thumbnailUrl) ? (
-                          <GridThumbnail entry={entry} fs={fs} showHidden={showHidden}
-                            size={Math.round(gridScale * 0.3)} />
-                        ) : (
-                          <div className="ruri-grid-icon-wrap">
-                            <EntryIcon entry={entry} fs={fs} size={Math.round(gridScale * (hasShellIcon(entry) ? 0.44 : 0.3))} />
-                            {entry.extension && !hasShellIcon(entry) && (
-                              <span className="ruri-grid-ext">
-                                {entry.extension.toUpperCase()}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                      <div className="ruri-grid-caption">
-                        {renderNameCell(entry)}
-                        <span className="ruri-grid-sub">
-                          {entry.isDir
-                            ? entry.childCount != null
-                              ? `${entry.childCount} 项`
-                              : "文件夹"
-                            : formatBytes(entry.size)}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="ruri-compact-list" role="listbox" aria-multiselectable="true">
-                {entries.map((entry) => {
-                  const selected = selectedPaths.has(entry.path);
-                  const isCut = cutPaths.has(entry.path);
-                  return (
-                    <div
-                      key={entry.id}
-                      role="option"
-                      aria-selected={selected}
-                      className={`ruri-compact-item ${selected ? "is-selected" : ""} ${entry.isHidden ? "is-hidden" : ""} ${isCut ? "is-cut" : ""}`}
-                      data-drop-path={entry.isDir ? entry.path : undefined}
-                      onPointerDown={e => prepareDrag(e, entry)}
-                      onClick={(e) => onSelect(entry, e)}
-                      onDoubleClick={() => onOpen(entry)}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        onContextMenu(e, entry);
-                      }}
-                    >
-                      <EntryIcon entry={entry} fs={fs} size={16} />
-                      {renderNameCell(entry)}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </Fragment>
-        ))}
+        )}
       </div>
       <FileNameJump inputRef={jumpInputRef} listRef={scroller} layout={layout}
         entries={entries} current={firstSelectedIndex} selectedPaths={selectedPaths} onJump={onJump} />

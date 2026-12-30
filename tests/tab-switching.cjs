@@ -107,7 +107,10 @@ async function checkTabs(page) {
   await pictures.click();
   await page.getByTitle("后退 (Alt+←)").click();
   await page.getByTitle("缩略图网格").click();
-  await page.locator(".ruri-grid-card").nth(55).click();
+  await page.locator(".ruri-viewport-scroll").focus();
+  await page.keyboard.insertText("folder55");
+  await page.keyboard.press("Escape");
+  await page.locator('.ruri-grid-card[aria-posinset="56"]').click();
   await page.waitForTimeout(450);
   const before = await snap();
   assert.ok(before.top > 0 && before.thumbs > 0 && before.selected);
