@@ -474,7 +474,6 @@ export function App({ initialPath = INITIAL_PATH, initialSkins, initialFolders =
           tabs={tabs}
           activeTabId={activeTabId}
           previewOpen={previewOpen}
-          skinAccent={skin.palette.accent}
           autoRename={shared.autoRename}
           qqOnly={shared.qqOnly}
           onToggleAutoRename={shared.toggleAutoRename}

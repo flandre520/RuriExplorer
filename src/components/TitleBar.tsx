@@ -13,12 +13,12 @@ import {
 } from "lucide-react";
 import type { ExplorerTab } from "@/types/explorer";
 import { isTauriRuntime } from "@/services/fsService";
+import appIcon from "../../src-tauri/icons/64x64.png";
 
 interface TitleBarProps {
   tabs: ExplorerTab[];
   activeTabId: string;
   previewOpen: boolean;
-  skinAccent: string;
   autoRename: boolean;
   qqOnly: boolean;
   onToggleAutoRename: () => void;
@@ -33,7 +33,6 @@ export function TitleBar({
   tabs,
   activeTabId,
   previewOpen,
-  skinAccent,
   autoRename,
   qqOnly,
   onToggleAutoRename,
@@ -68,29 +67,8 @@ export function TitleBar({
   return (
     <header className="ruri-titlebar" data-tauri-drag-region>
       <div className="ruri-titlebar-left" data-tauri-drag-region>
-        <div className="ruri-brand" title="RuriExplorer 琉璃资源管理器">
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            aria-hidden="true"
-          >
-            <path
-              d="M12 2.5L20 11.2L12 21.5L4 11.2L12 2.5Z"
-              fill={skinAccent}
-              fillOpacity="0.26"
-              stroke={skinAccent}
-              strokeWidth="1.7"
-              strokeLinejoin="round"
-            />
-            <path
-              d="M12 2.5L15.6 11.2L12 21.5L8.4 11.2L12 2.5Z"
-              fill={skinAccent}
-              fillOpacity="0.34"
-            />
-          </svg>
-        </div>
+        <img className="ruri-brand" src={appIcon} alt="RuriExplorer" title="RuriExplorer 琉璃资源管理器"
+          draggable={false} data-tauri-drag-region />
 
         <div className="ruri-tabstrip" role="tablist" aria-label="标签页">
           {tabs.map((tab, index) => {

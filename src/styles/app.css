@@ -142,11 +142,8 @@ textarea {
 }
 
 .ruri-brand {
-  width: 26px;
-  height: 26px;
-  display: grid;
-  place-items: center;
-  border-radius: var(--ruri-radius-sm);
+  width: 30px;
+  height: 30px;
   flex-shrink: 0;
 }
 
