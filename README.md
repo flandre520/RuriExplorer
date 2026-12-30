@@ -124,3 +124,7 @@ pnpm tauri dev
 ## 接入真实文件系统逻辑
 
 详见 [CODEX_HANDOFF.md](CODEX_HANDOFF.md)。
+
+## 许可证
+
+RuriExplorer 采用 [MIT 许可证](LICENSE)。

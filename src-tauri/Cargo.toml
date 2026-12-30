@@ -3,6 +3,7 @@ name = "ruri-explorer"
 version = "0.2.2"
 description = "RuriExplorer - Lightweight skinnable Windows file explorer"
 authors = ["RuriExplorer"]
+license = "MIT"
 edition = "2021"
 
 [lib]
