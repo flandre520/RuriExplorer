@@ -20,6 +20,9 @@ export class TauriFileSystemService implements IFileSystemService {
   async listDirectory(path: string, showHidden: boolean): Promise<DirectoryListing> {
     const listing = await invoke<DirectoryListing>("list_directory", { path, showHidden });
     for (const entry of listing.entries) {
+      // Native paths also identify recycle-bin items. Share the string instead
+      // of transmitting the same path twice for every directory entry.
+      entry.id ??= entry.path;
       if (entry.thumbnailUrl) entry.thumbnailUrl = convertFileSrc(entry.thumbnailUrl);
     }
     return listing;

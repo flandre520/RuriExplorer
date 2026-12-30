@@ -16,7 +16,6 @@ pub(super) fn listing(path: String) -> io::Result<DirectoryListing> {
         let (kind, extension) = classify(&original, is_dir);
         let deleted = item.time_deleted * 1000;
         entries.push(FileEntry {
-            id: key(&item),
             path: key(&item),
             name: item.name.to_string_lossy().into_owned(),
             original_path: Some(display(&original)),

@@ -102,10 +102,10 @@ pub async fn list_directory(path: String, show_hidden: bool) -> Result<Directory
                 continue;
             }
             let is_dir = meta.is_dir();
-            let (kind, extension) = classify(&entry.path(), is_dir);
-            let path = display(&entry.path());
+            let path = entry.path();
+            let (kind, extension) = classify(&path, is_dir);
+            let path = display(&path);
             entries.push(FileEntry {
-                id: path.clone(),
                 name: entry.file_name().to_string_lossy().into_owned(),
                 thumbnail_url: (kind == "image").then(|| path.clone()),
                 path,

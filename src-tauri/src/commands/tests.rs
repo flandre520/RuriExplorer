@@ -143,6 +143,11 @@ fn listing_and_previews() {
     let listing = block_on(list_directory(format!("{path}\\"), false)).unwrap();
     assert_eq!(listing.total_count, 1);
     assert_eq!(listing.entries[0].kind, "markdown");
+    let wire = serde_json::to_value(&listing.entries[0]).unwrap();
+    assert_eq!(wire["path"], display(&file));
+    for key in ["id", "childCount", "thumbnailUrl"] {
+        assert!(wire.get(key).is_none(), "redundant field: {key}");
+    }
     assert_eq!(listing.parent_path, root.0.parent().map(display));
     assert_eq!(
         block_on(list_directory(path.clone(), true))
@@ -162,6 +167,16 @@ fn listing_and_previews() {
     );
     let image = root.0.join("test.png");
     image::RgbImage::new(12, 9).save(&image).unwrap();
+    let with_image = block_on(list_directory(path.clone(), false)).unwrap();
+    let photo = with_image
+        .entries
+        .iter()
+        .find(|e| e.kind == "image")
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(photo).unwrap()["thumbnailUrl"],
+        display(&image)
+    );
     let data = preview(display(&image), 0).unwrap();
     assert_eq!(data.dimensions, Some((12, 9)));
     assert_eq!(data.asset_url, Some(display(&image)));
@@ -619,7 +634,7 @@ fn recycle_roundtrip() {
         .into_iter()
         .find(|e| e.original_path.as_deref() == file.to_str())
         .unwrap();
-    block_on(restore_entry(entry.id)).unwrap();
+    block_on(restore_entry(entry.path)).unwrap();
     assert_eq!(entry.name, "回收站验证.txt");
     assert_eq!(entry.size, 9);
     assert_eq!(fs::read_to_string(file).unwrap(), "temporary");

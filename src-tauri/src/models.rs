@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileEntry {
-    pub id: String,
     pub name: String,
+    // The native identity is always the path (an opaque key for recycled items).
     pub path: String,
     pub kind: String, // "folder" | "image" | "code" | "text" | "markdown" | "video" | "audio" | "pdf" | "archive" | "executable" | "other"
     pub extension: String,
@@ -16,7 +16,9 @@ pub struct FileEntry {
     pub is_readonly: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub original_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub child_count: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub thumbnail_url: Option<String>,
 }
 

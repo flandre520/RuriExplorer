@@ -83,10 +83,14 @@ function simulateTauri() {
           if (window.holdTask) await new Promise(resolve => { window.finishTask = resolve; });
           return { count: 2, bytes: 32000, skipped: 0, errors: [], done: true };
         case "list_directory": {
+          if (args.path === "::{645FF040-5081-101B-9F08-00AA002F954E}") {
+            const entries = [{ name: "old.txt", path: "recycle:opaque-key", originalPath: "D:\\old.txt" }];
+            return { path: args.path, parentPath: null, entries, totalCount: 1, elapsedMs: 1 };
+          }
           window.listedPath = args.path;
           if (args.path === "C:\\Denied") throw Error("拒绝访问测试");
           const entries = (window.samples || ["images", "source.txt"]).map((name, i) => ({
-            id: name, name, path: args.path + "\\" + name, isDir: i === 0,
+            name, path: args.path + "\\" + name, isDir: i === 0,
             kind: !i ? "folder" : name.endsWith(".exe") ? "executable" : /\.lnk$/i.test(name) ? "other" : "text",
             extension: !i ? "" : name.split(".").pop(), size: i,
             modifiedAt: Date.now(), createdAt: 123456,
@@ -119,6 +123,7 @@ function simulateTauri() {
         case "copy_files_to_clipboard":
           window.calls.push({ command, args });
           return ++window.sequence;
+        case "restore_entry":
         case "open_with_default":
         case "drag_files":
           window.calls.push({ command, args });
@@ -563,6 +568,14 @@ async function checkLargeDetails(browser, url) {
   const scroll = y => list.evaluate((el, y) => { el.scrollTop = y ?? el.scrollHeight; }, y);
   await row(1).waitFor();
   assert.ok(await rows.count() < 100);
+  await page.evaluate(async () => {
+    const { TauriFileSystemService } = await import("/src/services/tauriFsService.ts");
+    const fs = new TauriFileSystemService();
+    const bin = await fs.listDirectory("::{645FF040-5081-101B-9F08-00AA002F954E}", false);
+    await fs.restoreEntry(bin.entries[0].id);
+  });
+  assert.deepEqual(await page.evaluate(() => window.calls.shift()),
+    { command: "restore_entry", args: { id: "recycle:opaque-key" } });
   // Drag from an unselected cell until the origin has been unmounted.
   const third = await row(3).boundingBox();
   const panel = await list.boundingBox();
