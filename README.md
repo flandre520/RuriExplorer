@@ -2,6 +2,16 @@
 
 一款轻量、流畅、支持深度个性化换肤的 Windows 资源管理器，基于 **Tauri v2 (Rust) + React + TypeScript** 构建。
 
+## 下载与更新
+
+Windows x64 用户可直接[下载 RuriExplorer.exe](https://github.com/flandre520/RuriExplorer/releases/latest/download/RuriExplorer.exe)，也可查看[正式版发布记录](https://github.com/flandre520/RuriExplorer/releases)。
+
+在 **设置 → 常规 → 软件更新** 中选择 **检查更新**。打开 **自动检查并下载** 后，程序会立即检查一次，之后在每次启动时和运行期间每 24 小时检查一次。此开关默认关闭。只下载较新的正式版，跳过预发布版。
+
+更新文件会在通过大小和 SHA-256 校验后保存为系统下载目录下的 `RuriExplorer-v版本号.exe`。点击 **打开所在目录** 可定位文件。请先退出程序，再用新版替换原文件并保留原文件名。程序不会自动执行下载的文件。
+
+发布新版本时，在仓库根目录构建桌面版后运行 `./tools/New-UpdateManifest.ps1`，将构建产物以 `RuriExplorer.exe` 和 `update.json` 两个附件上传至同一 `v主版本.次版本.修订号` 正式版。GitHub API 限流时，程序会改用该版本清单。
+
 ## 快速预览 UI（浏览器模式）
 
 ```powershell

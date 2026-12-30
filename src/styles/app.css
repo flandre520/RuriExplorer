@@ -2288,6 +2288,41 @@ dialog.ruri-organize {
 .ruri-studio-foot .ruri-btn-primary {
   margin-left: auto;
 }
+.ruri-updates {
+  overflow-wrap: anywhere;
+}
+.ruri-updates .ruri-field-label button {
+  height: 30px;
+  padding: 0 10px;
+}
+.ruri-updates button:disabled {
+  opacity: .65;
+  cursor: wait;
+}
+.ruri-update-result:not(:empty) {
+  display: grid;
+  gap: 6px;
+  color: var(--ruri-text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.ruri-update-result:empty {
+  display: none;
+}
+.ruri-update-row {
+  display: flex;
+  justify-content: space-between;
+}
+.ruri-update-row strong {
+  color: var(--ruri-accent);
+}
+.ruri-update-result progress {
+  width: 100%;
+  accent-color: var(--ruri-accent);
+}
+.ruri-update-error {
+  color: var(--ruri-danger);
+}
 
 .ruri-preset-grid {
   display: grid;

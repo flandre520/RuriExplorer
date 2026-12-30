@@ -5,6 +5,7 @@ mod open_folder;
 mod qq_folder;
 mod shell_menu;
 mod startup;
+mod updates;
 mod win_e;
 
 use tauri::Manager;
@@ -61,6 +62,7 @@ pub fn run() {
         ))
         .manage(open_folder::Queue::initial(&args))
         .manage(win_e::Shortcut::default())
+        .manage(updates::Updater::default())
         .on_window_event(|window, event| {
             if window.label().starts_with("disk-analysis-")
                 && matches!(event, tauri::WindowEvent::Destroyed)
@@ -111,6 +113,8 @@ pub fn run() {
             win_e::set_win_e_shortcut,
             startup::autostart_enabled,
             startup::set_autostart,
+            updates::check_for_update,
+            updates::download_update,
             shell_menu::explorer_action,
             shell_menu::explorer_tools,
             shell_menu::clipboard_state,

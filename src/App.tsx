@@ -25,6 +25,7 @@ import { loadLayout, loadTabs, saveLayout, saveTabs, type ViewSettings } from "@
 import { pathKey, watchFolders, type FolderRequest } from "@/services/folderRequests";
 import { SkinStudioDrawer } from "@/components/SkinStudioDrawer";
 import { GeneralSettings } from "@/components/GeneralSettings";
+import { createUpdater } from "@/services/updates";
 
 const INITIAL_PATH = "D:\\allProject\\RuriExplorer";
 const AUTO_RENAME_KEY = "ruri-explorer.auto-rename";
@@ -205,12 +206,21 @@ function useExplorerWindow(initialPath: string, initialSkins: SkinLibrary, initi
     [tabs, activeTabId],
   );
   const currentPath = activeTab.path;
-  const openFolders = useEffectEvent((requests: FolderRequest[]) => {
+  const updates = useMemo(() => createUpdater(notify), [notify]);
+  useEffect(() => {
+    if (fs.backendKind === "tauri") return updates.start();
+  }, [fs, updates]);
+  const showFolders = (requests: FolderRequest[]) => {
     const next = routeFolders(tabs, activeTab.view, requests);
     setTabs(next.tabs);
     setActiveTabId(next.id);
     setSettingsPage(null);
-  });
+  };
+  const openFolders = useEffectEvent(showFolders);
+  const revealUpdate = (path: string) => {
+    const folder = path.slice(0, Math.max(3, path.lastIndexOf("\\")));
+    showFolders([{ path: folder, selection: [path], token: 0 }]);
+  };
   useEffect(() => {
     if (fs.backendKind !== "tauri") return;
     return watchFolders(requests => openFolders(requests), message => notify(message, "error"));
@@ -433,7 +443,7 @@ function useExplorerWindow(initialPath: string, initialSkins: SkinLibrary, initi
     clipboard, setClipboard, cutPaths, handleUseAsWallpaper, invalidateRecycleBin, recycleVersion, deletion,
     autoRename, toggleAutoRename, qqOnly, changeRenameScope, autostart, savingStartup, toggleAutostart,
     winE, savingWinE, toggleWinE,
-    folderDefault, savingFolderDefault, toggleFolderDefault,
+    folderDefault, savingFolderDefault, toggleFolderDefault, updates, revealUpdate,
     currentPath, activeTab, dropHandler, prompt, resolveConflicts,
     skin, presets, setSkin, settingsPage, setSettingsPage, wallpaperBg, toasts,
   };

@@ -28,6 +28,16 @@ function simulateTauri() {
         case "plugin:event|unlisten":
         case "watch_directory":
         case "apply_window_material": return;
+        case "check_for_update":
+          window.checks = (window.checks || 0) + 1;
+          if (window.offline) throw "无法连接 GitHub";
+          return JSON.parse(sessionStorage.getItem("test-release") || "null");
+        case "download_update":
+          window.downloads = (window.downloads || 0) + 1;
+          if (window.failUpdate) throw "校验失败";
+          args.onProgress.onmessage(30);
+          await new Promise(resolve => { window.completeUpdate = resolve; });
+          return "C:\\Downloads\\RuriExplorer-" + args.version + ".exe";
         case "delete_entries": {
           const { paths, toTrash, onProgress } = args;
           window.calls.push({ command, args: { paths, toTrash } });
@@ -595,6 +605,70 @@ async function checkConflicts(browser, url) {
   await page.close();
 }
 
+async function checkUpdates(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 960, height: 620 } });
+  page.setDefaultTimeout(7000);
+  await page.addInitScript(simulateTauri);
+  await page.goto(url);
+  const button = name => page.getByRole("button", { name, exact: true });
+  const automatic = page.getByRole("switch", { name: "自动检查并下载" });
+  await button("设置").click();
+  assert.equal(await automatic.getAttribute("aria-checked"), "false");
+  assert.equal(await page.evaluate(() => window.checks || 0), 0);
+  await button("检查更新").click();
+  await page.getByText("当前已是最新版本").waitFor();
+  await page.evaluate(() => { window.offline = true; });
+  await button("检查更新").click();
+  await page.getByText("无法连接 GitHub").waitFor();
+  await page.evaluate(() => {
+    window.offline = false;
+    window.failUpdate = true;
+    sessionStorage.setItem("test-release", JSON.stringify({ version: "v1.2.3", size: 100, path: null }));
+  });
+  await button("检查更新").click();
+  await button("下载新版").click();
+  await page.getByText("校验失败", { exact: true }).waitFor();
+  await page.evaluate(() => { window.failUpdate = false; });
+  await button("重试下载").click();
+  const progress = page.getByRole("progressbar", { name: "下载更新" });
+  await page.getByText(/正在下载 30%/).waitFor();
+  assert.equal(await progress.getAttribute("value"), "30");
+  assert.ok(await button("检查更新").isDisabled());
+  await button("完成").click();
+  await page.evaluate(() => {
+    window.samples = ["images", "RuriExplorer-v1.2.3.exe"];
+    window.completeUpdate();
+  });
+  await button("设置").click();
+  await button("打开所在目录").click();
+  await page.locator('[role="option"][aria-selected="true"]').getByText("RuriExplorer-v1.2.3.exe").waitFor();
+  assert.equal(await page.evaluate(() => window.listedPath), "C:\\Downloads");
+  await button("设置").click();
+  await automatic.click();
+  await progress.waitFor();
+  assert.equal(await page.evaluate(() => window.downloads), 3);
+  await page.evaluate(() => window.completeUpdate());
+  await button("打开所在目录").waitFor();
+  await page.reload();
+  await page.waitForFunction(() => window.downloads === 1);
+  await button("设置").click();
+  assert.equal(await automatic.getAttribute("aria-checked"), "true");
+  await page.evaluate(() => {
+    window.completeUpdate();
+    sessionStorage.setItem("test-release", JSON.stringify({
+      version: "v1.2.3", size: 100, path: "C:\\Downloads\\RuriExplorer-v1.2.3.exe",
+    }));
+  });
+  await button("打开所在目录").waitFor();
+  await button("检查更新").click();
+  await button("打开所在目录").waitFor();
+  assert.equal(await page.evaluate(() => window.downloads), 1);
+  await automatic.click();
+  assert.equal(await automatic.getAttribute("aria-checked"), "false");
+  console.log("Manual and automatic updates, retry, progress, reveal and persistence passed");
+  await page.close();
+}
+
 async function checkDeleteProgress(browser, url) {
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
@@ -670,6 +744,7 @@ async function checkProgress(browser, url) {
     browser = await chromium.launch({ channel: "msedge", headless: true });
     const page = await browser.newPage({ viewport: { width: 960, height: 620 }, deviceScaleFactor: 1.5 });
     page.setDefaultTimeout(4500);
+    await checkUpdates(browser, server.resolvedUrls.local[0]);
     await checkProgress(browser, server.resolvedUrls.local[0]);
     await checkDeleteProgress(browser, server.resolvedUrls.local[0]);
     await checkConflicts(browser, server.resolvedUrls.local[0]);
