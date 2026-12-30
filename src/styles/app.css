@@ -966,9 +966,19 @@ textarea {
 
 /* Details Mode */
 .ruri-details-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  position: relative;
+  row-gap: 2px;
+  overflow-anchor: none;
+}
+.ruri-details-list > .ruri-file-group,
+.ruri-details-list > .ruri-file-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+.ruri-details-list > .ruri-file-group {
+  white-space: nowrap;
+  overflow: hidden;
 }
 
 .ruri-file-row {

@@ -51,17 +51,19 @@ async function check(page) {
     MockFileSystemService.prototype.readFilePreview = async path => ({ path, kind: "text", textContent: path });
   });
   await page.keyboard.press("F5");
-  await page.waitForFunction(() => document.querySelectorAll('[role="option"]').length === 1762);
+  await viewport.locator('[aria-setsize="1762"]').first().waitFor();
+  assert.ok(await options.count() < 100);
   const keyboard = page.keyboard;
   const jump = page.getByLabel("按名称快速定位");
   const navigate = async key => {
     await keyboard.press(key);
-    return viewport.evaluate(list => {
+    return viewport.evaluate(async list => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const rows = [...list.querySelectorAll('[role="option"]')];
       const selected = rows.filter(row => row.getAttribute("aria-selected") === "true");
       const bounds = list.getBoundingClientRect();
       return {
-        indices: selected.map(row => rows.indexOf(row)),
+        indices: selected.map(row => row.ariaPosInSet ? Number(row.ariaPosInSet) - 1 : rows.indexOf(row)),
         left: selected[0]?.offsetLeft,
         top: list.scrollTop,
         remaining: list.scrollHeight - list.clientHeight - list.scrollTop,
@@ -94,7 +96,11 @@ async function check(page) {
   const ime = await page.context().newCDPSession(page);
   const mouse = page.mouse;
   const selection = () => options.evaluateAll(rows => rows.flatMap((node, i) =>
-    node.getAttribute("aria-selected") === "true" ? [i] : []));
+    node.getAttribute("aria-selected") === "true" ? [node.ariaPosInSet ? Number(node.ariaPosInSet) - 1 : i] : []));
+  const checkAll = async () => {
+    assert.match(await page.locator(".ruri-status-selected").textContent(), /已选择 1762 项/);
+    assert.equal((await selection()).length, await options.count());
+  };
   const boxSelect = async (from, to, modifier) => {
     if (modifier) await keyboard.down(modifier);
     await mouse.move(...from);
@@ -159,7 +165,7 @@ async function check(page) {
     await ime.send("Input.insertText", { text: "漫画" });
     await selected("漫画");
     assert.equal(await jump.inputValue(), "漫画");
-    assert.equal(await options.count(), 1762);
+    assert.equal(await page.locator(".ruri-status-left > span").first().textContent(), "1762 个项目");
     assert.equal(await page.locator(".ruri-search-input").inputValue(), "");
     await keyboard.press("Escape");
     await keyboard.insertText("大模型");
@@ -191,10 +197,17 @@ async function check(page) {
     assert.deepEqual((await navigate("PageDown")).indices, [1761]);
     assert.deepEqual((await navigate("PageDown")).indices, [1761]);
     const range = await navigate("Shift+PageUp");
-    assert.deepEqual(range.indices, Array.from({ length: 1762 - prev.indices[0] }, (_, i) => prev.indices[0] + i));
+    const expected = Array.from({ length: 1762 - prev.indices[0] }, (_, i) => prev.indices[0] + i);
+    if (mode === "详细列表") {
+      assert.equal(range.indices[0], expected[0]);
+      assert.ok((await page.locator(".ruri-status-selected").textContent()).includes("已选择 " + expected.length + " 项"));
+      await viewport.evaluate(list => { list.scrollTop = list.scrollHeight; });
+      await viewport.locator('[aria-posinset="1762"]').waitFor();
+    }
+    assert.deepEqual(await selection(), expected);
     assert.deepEqual((await navigate("Shift+PageDown")).indices, [1761]);
     await keyboard.press("Alt+a");
-    assert.equal((await selection()).length, 1762);
+    await checkAll();
     console.log(mode + " passed");
   }
   await keyboard.press("Control+f");
@@ -257,7 +270,7 @@ async function check(page) {
   assert.ok((await navigate("PageDown")).visible);
   assert.deepEqual((await navigate("PageUp")).indices, [0]);
   await keyboard.press("Alt+a");
-  assert.equal((await selection()).length, 1762);
+  await checkAll();
   assert.deepEqual(errors, []);
 }
 

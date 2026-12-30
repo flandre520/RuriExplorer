@@ -1,4 +1,6 @@
-import { Fragment, useLayoutEffect, useRef } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef } from "react";
+import { revealDetail, type DetailsLayout } from "@/utils/detailsLayout";
+import { useDetailsWindow } from "./useDetailsWindow";
 import type { FileGroup } from "@/utils/groupEntries";
 import { ArrowDown, ArrowUp, FolderOpen, SearchX } from "lucide-react";
 import type { FileEntry, SortConfig, SortField, ViewMode } from "@/types/explorer";
@@ -15,6 +17,7 @@ export interface RenameTarget {
 
 interface FileViewportProps {
   scroller: React.RefObject<HTMLDivElement | null>;
+  details: React.RefObject<DetailsLayout | null>;
   scrollTop: React.RefObject<number>;
   revealSelection: React.RefObject<boolean>;
   fs: IFileSystemService;
@@ -45,6 +48,7 @@ interface FileViewportProps {
 
 export function FileViewport({
   scroller,
+  details,
   scrollTop,
   revealSelection,
   fs,
@@ -76,10 +80,15 @@ export function FileViewport({
   const pressed = useRef<{ id: number; x: number; y: number; entry: FileEntry } | null>(null);
   const dragged = useRef(false);
   const cancelBox = useRef<(() => void) | undefined>(undefined);
+  const virtual = viewMode === "details" && !error && entries.length > 0;
+  const editing = useMemo(() => renameTarget ? entries.findIndex(e => e.path === renameTarget.path) : -1,
+    [entries, renameTarget]);
+  const { layout, indices, setScroll } = useDetailsWindow(scroller, details, groups, virtual, editing);
+  const measuring = virtual && !layout;
   useLayoutEffect(() => () => {
     cancelBox.current?.();
     cancelBox.current = undefined;
-  }, [entries, selectedPaths, viewMode, gridScale]);
+  }, [entries, selectedPaths, viewMode, gridScale, layout]);
 
   function prepareBox(e: React.PointerEvent<HTMLDivElement>) {
     const list = e.currentTarget;
@@ -89,7 +98,7 @@ export function FileViewport({
     cancelBox.current = beginBoxSelection(list, e.nativeEvent, entries, selectedPaths, () => {
       dragged.current = true;
       jumpInputRef.current?.focus({ preventScroll: true });
-    }, onBoxSelect);
+    }, onBoxSelect, layout);
   }
 
   function prepareDrag(e: React.PointerEvent<HTMLElement>, entry: FileEntry) {
@@ -113,19 +122,29 @@ export function FileViewport({
 
   useLayoutEffect(() => {
     const node = scroller.current;
-    if (!node) return;
+    if (!node || measuring) return;
     node.scrollTop = scrollTop.current;
-    return () => { scrollTop.current = node.scrollTop; };
-  }, [scroller, scrollTop, error]);
+  }, [scroller, scrollTop, error, measuring]);
 
   useLayoutEffect(() => {
-    if (!revealSelection.current || loading) return;
-    // Reveal the first selected item in the actual grouped/sorted DOM only
-    // once. Later watcher events and tab switches must preserve user scrolling.
-    const row = scroller.current?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]');
-    revealSelection.current = false;
-    row?.scrollIntoView({ block: "center", inline: "nearest" });
-  }, [entries, selectedPaths, loading, revealSelection, scroller]);
+    const list = scroller.current;
+    if (!list || measuring) return;
+    // Consume the request once. Watchers and tab switches preserve user scrolling.
+    if (revealSelection.current && !loading) {
+      revealSelection.current = false;
+      if (layout) {
+        const index = entries.findIndex(entry => selectedPaths.has(entry.path));
+        if (index >= 0) revealDetail(list, layout, index, true);
+      } else {
+        list.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')
+          ?.scrollIntoView({ block: "center", inline: "nearest" });
+      }
+    }
+    if (layout && editing >= 0) revealDetail(list, layout, editing);
+    // Sync programmatic jumps before paint, including a shorter filtered list.
+    scrollTop.current = list.scrollTop;
+    if (layout) setScroll(list.scrollTop);
+  }, [entries, selectedPaths, loading, revealSelection, scroller, measuring, layout, editing, setScroll, scrollTop]);
 
   const toggleSort = (field: SortField) => {
     onSortChange({
@@ -245,6 +264,11 @@ export function FileViewport({
         className="ruri-viewport-scroll"
         ref={scroller}
         tabIndex={-1}
+        onScroll={e => {
+          // During unmount the toolbar may already be gone, changing the scroll limit.
+          scrollTop.current = e.currentTarget.scrollTop;
+          if (layout) setScroll(scrollTop.current);
+        }}
         onPointerDownCapture={() => { dragged.current = false; }}
         onPointerDown={prepareBox}
         onPointerMove={startDrag}
@@ -279,52 +303,65 @@ export function FileViewport({
               </>
             )}
           </div>
+        ) : viewMode === "details" ? (
+          <div className="ruri-details-list" role="listbox" aria-multiselectable="true"
+            style={{ height: layout?.height }}>
+            {virtual && indices.map((index, i) => {
+              const entry = entries[index];
+              const section = layout?.sectionAt(index);
+              const group = section?.group ?? groups[0];
+              const heading = group.label && (!i || index === section?.start);
+              const selected = selectedPaths.has(entry.path);
+              const isCut = cutPaths.has(entry.path);
+              return (
+                <Fragment key={entry.id}>
+                  {heading && <div className="ruri-file-group"
+                    style={{ top: layout && section ? section.top - layout.inset - layout.heading : 0 }}>
+                    {group.label}<span>{group.entries.length}</span>
+                  </div>}
+                  <div
+                    style={{ top: layout ? layout.top(index) - layout.inset : 0 }}
+                    role="option"
+                    aria-posinset={index + 1}
+                    aria-setsize={entries.length}
+                    aria-selected={selected}
+                    className={`ruri-file-row ${selected ? "is-selected" : ""} ${entry.isHidden ? "is-hidden" : ""} ${isCut ? "is-cut" : ""}`}
+                    data-drop-path={entry.isDir ? entry.path : undefined}
+                    onPointerDown={e => prepareDrag(e, entry)}
+                    onClick={(e) => onSelect(entry, e)}
+                    onDoubleClick={() => onOpen(entry)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onContextMenu(e, entry);
+                    }}
+                  >
+                    <div className="ruri-cell is-name">
+                      <EntryIcon entry={entry} fs={fs} size={17} />
+                      {renderNameCell(entry)}
+                    </div>
+                    <div className="ruri-cell is-date">
+                      {formatDateTime(entry.modifiedAt)}
+                    </div>
+                    <div className="ruri-cell is-type">
+                      {formatKindLabel(entry.kind, entry.extension)}
+                    </div>
+                    <div className="ruri-cell is-size">
+                      {entry.isDir
+                        ? entry.childCount != null
+                          ? `${entry.childCount} 项`
+                          : "—"
+                        : formatBytes(entry.size)}
+                    </div>
+                  </div>
+                </Fragment>
+              );
+            })}
+          </div>
         ) : groups.map(({ label, entries }) => (
           <Fragment key={label}>
             {label && <div className="ruri-file-group">{label}<span>{entries.length}</span></div>}
-            {viewMode === "details" ? (
-              <div className="ruri-details-list" role="listbox" aria-multiselectable="true">
-                {entries.map((entry) => {
-                  const selected = selectedPaths.has(entry.path);
-                  const isCut = cutPaths.has(entry.path);
-                  return (
-                    <div
-                      key={entry.id}
-                      role="option"
-                      aria-selected={selected}
-                      className={`ruri-file-row ${selected ? "is-selected" : ""} ${entry.isHidden ? "is-hidden" : ""} ${isCut ? "is-cut" : ""}`}
-                      data-drop-path={entry.isDir ? entry.path : undefined}
-                      onPointerDown={e => prepareDrag(e, entry)}
-                      onClick={(e) => onSelect(entry, e)}
-                      onDoubleClick={() => onOpen(entry)}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        onContextMenu(e, entry);
-                      }}
-                    >
-                      <div className="ruri-cell is-name">
-                        <EntryIcon entry={entry} fs={fs} size={17} />
-                        {renderNameCell(entry)}
-                      </div>
-                      <div className="ruri-cell is-date">
-                        {formatDateTime(entry.modifiedAt)}
-                      </div>
-                      <div className="ruri-cell is-type">
-                        {formatKindLabel(entry.kind, entry.extension)}
-                      </div>
-                      <div className="ruri-cell is-size">
-                        {entry.isDir
-                          ? entry.childCount != null
-                            ? `${entry.childCount} 项`
-                            : "—"
-                          : formatBytes(entry.size)}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : viewMode === "grid" ? (
+            {viewMode === "grid" ? (
               <div
                 className="ruri-grid-list"
                 style={{
@@ -412,7 +449,7 @@ export function FileViewport({
           </Fragment>
         ))}
       </div>
-      <FileNameJump inputRef={jumpInputRef} listRef={scroller}
+      <FileNameJump inputRef={jumpInputRef} listRef={scroller} layout={layout}
         entries={entries} selectedPaths={selectedPaths} onJump={onJump} />
     </section>
   );

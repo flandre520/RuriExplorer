@@ -1,3 +1,5 @@
+import { revealDetail, type DetailsLayout } from "./detailsLayout";
+
 type NavigationKey = "Home" | "End" | "PageUp" | "PageDown" |
   "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight";
 
@@ -6,9 +8,36 @@ export function isFileNavigationKey(key: string): key is NavigationKey {
     key === "ArrowUp" || key === "ArrowDown" || key === "ArrowLeft" || key === "ArrowRight";
 }
 
-// Options follow the flattened, filtered group order. Measure their layout
-// only on demand so resizing, zoom and group headings all affect page size.
-export function navigateFileList(list: HTMLElement, key: NavigationKey, current: number) {
+function navigateDetails(list: HTMLElement, layout: DetailsLayout, key: NavigationKey, current: number) {
+  const last = layout.count - 1;
+  if (key === "Home" || key === "End") {
+    list.scrollTop = key === "Home" ? 0 : list.scrollHeight;
+    return key === "Home" ? 0 : last;
+  }
+  const arrow = key.startsWith("Arrow");
+  const step = key === "ArrowRight" || key === "ArrowDown" || key === "PageDown" ? 1 : -1;
+  const hasCurrent = current >= 0 && current <= last;
+  if (!hasCurrent) current = Math.min(last, layout.firstAt(list.scrollTop));
+  let next = current;
+  if (arrow) {
+    if (hasCurrent) next = Math.max(0, Math.min(last, current + step));
+  } else {
+    const origin = layout.top(current);
+    const page = list.clientHeight - layout.row;
+    for (let i = current + step; i >= 0 && i <= last; i += step) {
+      if (next !== current && Math.abs(layout.top(i) - origin) > page) break;
+      next = i;
+    }
+    if (next === 0 || next === last) list.scrollTop = next === 0 ? 0 : list.scrollHeight;
+    else list.scrollTop += layout.top(next) - origin;
+  }
+  revealDetail(list, layout, next);
+  return next;
+}
+
+export function navigateFileList(list: HTMLElement, key: NavigationKey, current: number, layout: DetailsLayout | null) {
+  if (layout) return navigateDetails(list, layout, key, current);
+  // Grid and compact views use measured column positions.
   const items = list.querySelectorAll<HTMLElement>('[role="option"]');
   if (!items.length) return -1;
   const last = items.length - 1;

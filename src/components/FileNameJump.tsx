@@ -2,10 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import type { FileEntry } from "@/types/explorer";
 import { isFileNavigationKey } from "@/utils/fileNavigation";
+import { revealDetail, type DetailsLayout } from "@/utils/detailsLayout";
 
 interface Props {
   inputRef: React.RefObject<HTMLInputElement | null>;
   listRef: React.RefObject<HTMLDivElement | null>;
+  layout: DetailsLayout | null;
   entries: FileEntry[];
   selectedPaths: Set<string>;
   onJump: (entry: FileEntry) => void;
@@ -15,7 +17,7 @@ const normalize = (name: string) => name.normalize("NFKC").toLowerCase();
 
 // An editable control lets Windows IMEs handle candidate selection and emit
 // committed text. Keep the current prefix here, separate from the list filter.
-export function FileNameJump({ inputRef, listRef, entries, selectedPaths, onJump }: Props) {
+export function FileNameJump({ inputRef, listRef, layout, entries, selectedPaths, onJump }: Props) {
   const timer = useRef<number | undefined>(undefined);
   const composing = useRef(false);
   const prefix = useRef("");
@@ -68,6 +70,10 @@ export function FileNameJump({ inputRef, listRef, entries, selectedPaths, onJump
     if (selectedPaths.size !== 1 || !selectedPaths.has(entry.path)) onJump(entry);
     // The flattened list follows the same group and sort order as the options.
     const list = listRef.current;
+    if (list && layout) {
+      setAbove(revealDetail(list, layout, index) > list.clientHeight / 2);
+      return;
+    }
     const row = list?.querySelectorAll<HTMLElement>('[role="option"]')[index];
     if (row && list) {
       row.scrollIntoView({ block: "nearest", inline: "nearest" });

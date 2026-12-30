@@ -1,4 +1,5 @@
 import type { FileEntry } from "@/types/explorer";
+import type { DetailsLayout } from "./detailsLayout";
 
 // The details row spans the whole pane. Leave its unused space available
 // for selection without taking drags away from icons, names or selected rows.
@@ -13,11 +14,12 @@ export function canStartBox(target: Element) {
 export function beginBoxSelection(
   list: HTMLElement, down: PointerEvent, entries: FileEntry[], selected: Set<string>,
   onStart: () => void, onCommit: (paths: Set<string>) => void,
+  layout: DetailsLayout | null,
 ) {
   const bounds = list.getBoundingClientRect();
   const startX = down.clientX - bounds.left + list.scrollLeft;
   const startY = down.clientY - bounds.top + list.scrollTop;
-  const capture = (down.target as Element).closest<HTMLElement>('[role="option"]') ?? list;
+  const content = layout && list.querySelector<HTMLElement>(".ruri-details-list");
   const controller = new AbortController();
   const { signal } = controller;
   const box = document.createElement("div");
@@ -25,6 +27,21 @@ export function beginBoxSelection(
   let frame = 0;
   let pointer = down;
   let rows: ReturnType<typeof measure> | undefined;
+  let first = 0, end = 0;
+
+  function active(initial: boolean, hit: boolean) {
+    return down.ctrlKey || down.metaKey ? hit !== initial : hit || (down.shiftKey && initial);
+  }
+
+  // Preview only mounted rows. The committed selection also includes rows
+  // scrolled out of the window since the gesture started.
+  function previewDetails(reset: boolean) {
+    for (const node of list.querySelectorAll<HTMLElement>("[aria-posinset]")) {
+      const index = Number(node.ariaPosInSet) - 1;
+      const initial = node.ariaSelected === "true";
+      node.classList.toggle("is-selected", reset ? initial : active(initial, index >= first && index < end));
+    }
+  }
 
   // Measure once per gesture. Preview only the changed rows so large grids
   // don't rerender or request a new file preview on every pointer move.
@@ -55,12 +72,20 @@ export function beginBoxSelection(
     const top = Math.min(startY, endY), bottom = Math.max(startY, endY);
     Object.assign(box.style, { left: left + "px", top: top + "px",
       width: right - left + "px", height: bottom - top + "px" });
+    if (layout && content) {
+      first = layout.firstAt(top);
+      end = layout.firstAt(bottom);
+      if (end < layout.count && layout.top(end) <= bottom) end++;
+      if (right < content.offsetLeft || left > content.offsetLeft + content.offsetWidth) end = first;
+      previewDetails(false);
+      return;
+    }
     for (const row of rows) {
       const hit = row.left <= right && row.right >= left && row.top <= bottom && row.bottom >= top;
-      const active = down.ctrlKey || down.metaKey ? hit !== row.initial : hit || (down.shiftKey && row.initial);
-      if (active !== row.active) {
-        row.active = active;
-        row.node.classList.toggle("is-selected", active);
+      const next = active(row.initial, hit);
+      if (next !== row.active) {
+        row.active = next;
+        row.node.classList.toggle("is-selected", next);
       }
     }
   }
@@ -73,11 +98,19 @@ export function beginBoxSelection(
     if (signal.aborted) return;
     controller.abort();
     cancelAnimationFrame(frame);
-    if (capture.hasPointerCapture(down.pointerId)) capture.releasePointerCapture(down.pointerId);
+    if (list.hasPointerCapture(down.pointerId)) list.releasePointerCapture(down.pointerId);
     if (!rows) return;
     if (commit) draw(false);
     box.remove();
     const paths = new Set<string>();
+    if (layout) {
+      previewDetails(true);
+      if (commit) {
+        entries.forEach(({ path }, i) => {
+          if (active(selected.has(path), i >= first && i < end)) paths.add(path);
+        });
+      }
+    }
     for (const row of rows) {
       if (row.initial !== row.active) row.node.classList.toggle("is-selected", row.initial);
       if (commit && row.active) paths.add(row.path);
@@ -87,8 +120,7 @@ export function beginBoxSelection(
   }
 
   const cancel = () => finish(false);
-  capture.setPointerCapture(down.pointerId);
-  capture.addEventListener("lostpointercapture", cancel, { signal });
+  list.addEventListener("lostpointercapture", cancel, { signal });
   window.addEventListener("pointermove", e => {
     if (e.pointerId !== down.pointerId) return;
     if (!(e.buttons & 1)) return cancel();
@@ -96,11 +128,15 @@ export function beginBoxSelection(
     if (!rows) {
       if (Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < 5) return;
       onStart();
-      rows = measure();
+      // Capture on the persistent scroller only after a drag, so simple
+      // clicks still go to the original file even in empty columns.
+      list.setPointerCapture(down.pointerId);
+      rows = layout ? [] : measure();
       list.append(box);
     }
     schedule();
   }, { signal });
+  list.addEventListener("scroll", schedule, { signal });
   window.addEventListener("pointerup", e => {
     if (e.pointerId !== down.pointerId) return;
     pointer = e;

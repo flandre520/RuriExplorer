@@ -4,6 +4,7 @@ import type { ClipboardPayload, FileEntry, FileOperationResult, FilePreviewData 
 import type { ExplorerWindow, WindowTab } from "@/App";
 import { isRecycleBin } from "@/utils/format";
 import { isFileNavigationKey, navigateFileList } from "@/utils/fileNavigation";
+import type { DetailsLayout } from "@/utils/detailsLayout";
 import { groupEntries } from "@/utils/groupEntries";
 import { forgetThumbnail } from "@/services/thumbnailCache";
 import { pathKey } from "@/services/folderRequests";
@@ -29,6 +30,7 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
   const currentPath = tab.path;
   const { viewMode, gridScale, sort, showHidden } = tab.view;
   const scroller = useRef<HTMLDivElement>(null);
+  const details = useRef<DetailsLayout | null>(null);
   const scrollTop = useRef(0);
   const pendingReveal = useRef<{ paths: Set<string>; folderOnly?: boolean; token?: number } | null>(null);
   const [openedToken, setOpenedToken] = useState(0);
@@ -721,7 +723,7 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
         const current = rangeEnd.current?.selection === selectedPaths
           ? visibleEntries.findIndex(entry => entry.path === rangeEnd.current?.path)
           : anchor;
-        const next = navigateFileList(list, navKey, current);
+        const next = navigateFileList(list, navKey, current, details.current);
         if (next < 0) return;
         if (e.shiftKey && anchor >= 0) selectRange(anchor, next);
         else selectOne(visibleEntries[next]);
@@ -850,6 +852,7 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
 
         <FileViewport
           scroller={scroller}
+          details={details}
           scrollTop={scrollTop}
           revealSelection={revealSelection}
           fs={fs}

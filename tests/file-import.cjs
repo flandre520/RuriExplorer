@@ -119,6 +119,7 @@ function simulateTauri() {
         case "copy_files_to_clipboard":
           window.calls.push({ command, args });
           return ++window.sequence;
+        case "open_with_default":
         case "drag_files":
           window.calls.push({ command, args });
           return;
@@ -471,7 +472,7 @@ async function check(page, url) {
       ...Array.from({ length: 360 }, (_, i) => "样本" + i + ".txt")];
     window.refresh();
   });
-  await page.waitForFunction(() => document.querySelectorAll(".ruri-file-row").length === 364);
+  await page.locator('.ruri-file-row[aria-setsize="364"]').first().waitFor();
   // Use the Shell order sent by the native backend, including Latin before Chinese.
   assert.deepEqual((await row.locator(".ruri-file-name").allTextContents()).slice(0, 4),
     ["images", "A.txt", "B.txt", "中文.txt"]);
@@ -543,6 +544,78 @@ async function check(page, url) {
   assert.deepEqual(await page.evaluate(() => window.acknowledged), [71, 72]);
   assert.deepEqual(errors, []);
   console.log("Startup toggle, drag events, tab targeting, clipboard, cut and persisted rename preference passed");
+}
+
+async function checkLargeDetails(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1266, height: 812 }, deviceScaleFactor: 1.5 });
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(simulateTauri);
+  await page.addInitScript(() => {
+    window.samples = Array.from({ length: 10000 }, (_, i) => "Frame-" + String(i + 1).padStart(5, "0") + ".txt");
+    localStorage.setItem("ruri-explorer.layout.v1", JSON.stringify({ previewOpen: false }));
+  });
+  await page.goto(url);
+  const list = page.locator(".ruri-viewport-scroll");
+  const rows = list.getByRole("option");
+  const row = i => list.locator('[aria-posinset="' + i + '"]');
+  const status = page.locator(".ruri-status-selected");
+  const press = key => page.keyboard.press(key);
+  const scroll = y => list.evaluate((el, y) => { el.scrollTop = y ?? el.scrollHeight; }, y);
+  await row(1).waitFor();
+  assert.ok(await rows.count() < 100);
+  // Drag from an unselected cell until the origin has been unmounted.
+  const third = await row(3).boundingBox();
+  const panel = await list.boundingBox();
+  await page.mouse.move(third.x + 280, third.y + third.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(third.x + 180, panel.y + panel.height - 2, { steps: 4 });
+  await row(3).waitFor({ state: "detached" });
+  await page.mouse.up();
+  const last = Number(await list.locator('[aria-selected="true"]').last().getAttribute("aria-posinset"));
+  assert.ok(last > 20);
+  assert.match(await status.textContent(), new RegExp("已选择 " + (last - 2) + " 项"));
+  await scroll(0);
+  await row(3).waitFor();
+  assert.equal(await row(3).getAttribute("aria-selected"), "true");
+  assert.equal(await row(2).getAttribute("aria-selected"), "false");
+  await row(2).click();
+  await press("Shift+End");
+  await row(10000).waitFor();
+  assert.match(await status.textContent(), /已选择 9999 项/);
+  await press("Alt+a");
+  await press("Control+c");
+  await page.waitForFunction(() => window.calls.some(call => call.command === "copy_files_to_clipboard"));
+  assert.deepEqual(await page.evaluate(() => {
+    const paths = window.calls.shift().args.paths;
+    return [paths.length, paths[0], paths.at(-1)];
+  }), [10000, "C:\\Samples\\Frame-00001.txt", "C:\\Samples\\Frame-10000.txt"]);
+  await page.evaluate(() => document.documentElement.style.setProperty("--ruri-row-height", "42px"));
+  await page.waitForFunction(() => document.querySelector(".ruri-viewport-scroll").scrollHeight > 439990);
+  await scroll(null);
+  await row(10000).dblclick();
+  assert.deepEqual(await page.evaluate(() => window.calls.shift()),
+    { command: "open_with_default", args: { path: "C:\\Samples\\Frame-10000.txt" } });
+  const top = await list.evaluate(el => el.scrollTop);
+  await press("Control+t");
+  await row(1).waitFor();
+  await press("Control+1");
+  await row(10000).waitFor();
+  assert.equal(await list.evaluate(el => el.scrollTop), top);
+  assert.ok(await rows.count() < 100);
+  await scroll(0);
+  await row(1).waitFor();
+  await press("F2");
+  const editor = list.locator(".ruri-inline-rename:focus");
+  assert.equal(await editor.inputValue(), "Frame-10000.txt");
+  await editor.fill("last.txt");
+  await scroll(0);
+  await row(1).waitFor();
+  await editor.press("Enter");
+  await row(10000).getByText("last.txt").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.calls.shift()),
+    { command: "rename_entry", args: { path: "C:\\Samples\\Frame-10000.txt", newName: "last.txt" } });
+  await page.close();
+  console.log("10,000 entries: bounded rows, scrolling, selection, density, tabs, open and rename passed");
 }
 
 async function checkConflicts(browser, url) {
@@ -761,6 +834,7 @@ async function checkProgress(browser, url) {
     browser = await chromium.launch({ channel: "msedge", headless: true });
     const page = await browser.newPage({ viewport: { width: 960, height: 620 }, deviceScaleFactor: 1.5 });
     page.setDefaultTimeout(4500);
+    await checkLargeDetails(browser, server.resolvedUrls.local[0]);
     await checkUpdates(browser, server.resolvedUrls.local[0]);
     await checkProgress(browser, server.resolvedUrls.local[0]);
     await checkDeleteProgress(browser, server.resolvedUrls.local[0]);

@@ -45,6 +45,13 @@ async function check(page) {
   const list = page.locator(".ruri-viewport-scroll");
   const item = name => list.getByText(name, { exact: true });
   const press = key => page.keyboard.press(key);
+  async function locate(name) {
+    if (await item(name).count()) return;
+    await list.focus();
+    await page.keyboard.insertText(name);
+    await press("Escape");
+    await checkVisible(name);
+  }
   const checkVisible = async name => {
     await page.waitForFunction(expected => {
       const list = document.querySelector(".ruri-viewport-scroll");
@@ -56,6 +63,7 @@ async function check(page) {
     }, name);
   };
   const rename = async (from, to) => {
+    await locate(from);
     await item(from).click();
     await press("F2");
     const input = page.locator(".ruri-inline-rename");
@@ -75,6 +83,7 @@ async function check(page) {
     ["folderExtra.v2", "folderExtra.v2", "详细列表"],
   ]) {
     await button(mode).click();
+    await locate(name);
     if (name === "Archive.v2.txt") {
       await item(name).click({ button: "right" });
       await page.getByRole("menuitem", { name: /^重命名/ }).click();
@@ -124,6 +133,7 @@ async function check(page) {
     ["缩略图网格", () => page.locator(".ruri-crumb-btn").filter({ hasText: "Samples" }).click()],
   ]) {
     await button(mode).click();
+    await locate("folder180");
     await item("folder180").dblclick();
     await item("subfolder").waitFor();
     await back();
