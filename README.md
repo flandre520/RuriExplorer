@@ -12,7 +12,20 @@ Windows x64 用户可直接[下载 RuriExplorer.exe](https://github.com/flandre5
 
 自动下载不会触发安装。复制、移动、删除或清理任务进行中时，请等任务结束后再更新。如果原目录没有写入权限，可点 **打开所在目录** 找到下载的 `RuriExplorer-v版本号.exe`，退出程序后手动替换。使用 v0.3.0 及更早版本时需手动升级一次。
 
-发布新版本时，在仓库根目录构建桌面版后运行 `./tools/New-UpdateManifest.ps1`，将构建产物以 `RuriExplorer.exe` 和 `update.json` 两个附件上传至同一 `v主版本.次版本.修订号` 正式版。GitHub API 限流时，程序会改用该版本清单。
+## 自动发布
+
+在待发布的提交上打 `v主版本.次版本.修订号` 标签并推送到 GitHub。以下以 `v0.3.5` 为例，每次发布请使用新版本号。
+
+```powershell
+git tag -a v0.3.5 -m "RuriExplorer v0.3.5"
+git push origin v0.3.5
+```
+
+[Windows release 工作流](https://github.com/flandre520/RuriExplorer/actions/workflows/release.yml) 根据标签在构建机上同步前端、Cargo、Tauri 和 Cargo.lock 的版本，不回写分支。普通提交和 `v0.3.5-rc.1` 等预发布标签不会发布正式版。
+
+工作流构建 Windows x64 原生版，生成 `RuriExplorer.exe` 和 `update.json`，在草稿中核对两个附件的大小和 SHA-256 后再公开。GitHub API 限流时，客户端使用 `update.json` 检查更新。补发旧版本不会把最新版回退。
+
+在 Actions 页面选择 **Windows release → Run workflow** 可单独测试构建，从运行记录下载 `windows-x64`，不会发布。自动发布中断时可重跑原任务，流程会续用自己的草稿，保留手工草稿和已经公开的版本。
 
 ## 快速预览 UI（浏览器模式）
 
