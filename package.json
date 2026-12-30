@@ -2,7 +2,7 @@
   "name": "ruri-explorer",
   "private": true,
   "license": "MIT",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "RuriExplorer - Lightweight, blazing-fast skinnable Windows file explorer built with Tauri v2 + React",
   "type": "module",
   "scripts": {

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Minus,
@@ -14,6 +14,22 @@ import {
 import type { ExplorerTab } from "@/types/explorer";
 import { isTauriRuntime } from "@/services/fsService";
 import appIcon from "../../src-tauri/icons/64x64.png";
+
+function revealTab(tab: HTMLElement) {
+  tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function scrollTabs(event: WheelEvent) {
+  const strip = event.currentTarget as HTMLDivElement;
+  // Leave horizontal trackpad gestures and browser zoom to the WebView.
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey ||
+      Math.abs(event.deltaY) <= Math.abs(event.deltaX) || strip.scrollWidth <= strip.clientWidth) return;
+
+  const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? strip.clientWidth
+    : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 36 : 1;
+  event.preventDefault();
+  strip.scrollLeft += event.deltaY * unit;
+}
 
 interface TitleBarProps {
   tabs: ExplorerTab[];
@@ -43,6 +59,24 @@ export function TitleBar({
   onSettings,
 }: TitleBarProps) {
   const [isMaximized, setIsMaximized] = useState(false);
+  const tabStrip = useRef<HTMLDivElement>(null);
+  const selectedTab = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const strip = tabStrip.current!;
+    strip.addEventListener("wheel", scrollTabs, { passive: false });
+    return () => strip.removeEventListener("wheel", scrollTabs);
+  }, []);
+
+  useLayoutEffect(() => {
+    const strip = tabStrip.current;
+    const selected = selectedTab.current;
+    if (!strip || !selected) return;
+    revealTab(selected);
+    const observer = new ResizeObserver(() => revealTab(selected));
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [activeTabId]);
 
   const handleMinimize = async () => {
     if (!isTauriRuntime()) return;
@@ -70,17 +104,21 @@ export function TitleBar({
         <img className="ruri-brand" src={appIcon} alt="RuriExplorer" title="RuriExplorer 琉璃资源管理器"
           draggable={false} data-tauri-drag-region />
 
-        <div className="ruri-tabstrip" role="tablist" aria-label="标签页">
+        <div ref={tabStrip} className="ruri-tabstrip" role="tablist" aria-label="标签页">
           {tabs.map((tab, index) => {
             const active = tab.id === activeTabId;
             return (
               <div
                 key={tab.id}
+                ref={active ? selectedTab : undefined}
                 role="tab"
                 data-drop-path={tab.path}
                 aria-selected={active}
                 className={`ruri-tab ${active ? "is-active" : ""}`}
-                onClick={() => onSelectTab(tab.id)}
+                onClick={(e) => {
+                  if (active) revealTab(e.currentTarget);
+                  onSelectTab(tab.id);
+                }}
                 onAuxClick={(e) => {
                   if (e.button === 1 && tabs.length > 1) {
                     e.preventDefault();
@@ -107,16 +145,16 @@ export function TitleBar({
               </div>
             );
           })}
-          <button
-            type="button"
-            className="ruri-tab-add"
-            onClick={onNewTab}
-            title="新建标签页 (Ctrl+T)"
-            aria-label="新建标签页"
-          >
-            <Plus size={14} />
-          </button>
         </div>
+        <button
+          type="button"
+          className="ruri-tab-add"
+          onClick={onNewTab}
+          title="新建标签页 (Ctrl+T)"
+          aria-label="新建标签页"
+        >
+          <Plus size={14} />
+        </button>
       </div>
 
       <div className="ruri-titlebar-drag-spacer" data-tauri-drag-region />

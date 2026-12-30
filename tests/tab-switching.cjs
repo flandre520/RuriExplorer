@@ -2,6 +2,54 @@
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 
+async function checkTabOverflow(page) {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await page.evaluate(() => localStorage.setItem("ruri-explorer.tabs.v1", JSON.stringify({
+    tabs: Array.from({ length: 16 }, () => ({ path: "D:\\allProject\\RuriExplorer" })),
+    activeIndex: 0,
+  })));
+  await page.reload();
+  const strip = page.getByRole("tablist");
+  const tabs = page.getByRole("tab");
+  const add = page.getByRole("button", { name: "新建标签页", exact: true });
+  const waitForTab = index => page.waitForFunction(i => {
+    const list = document.querySelector('[role="tablist"]');
+    const tab = list?.querySelectorAll('[role="tab"]')[i];
+    if (tab?.getAttribute("aria-selected") !== "true") return false;
+    const bounds = list.getBoundingClientRect();
+    const rect = tab.getBoundingClientRect();
+    return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1;
+  }, index);
+  await waitForTab(0);
+  assert.equal(await tabs.count(), 16);
+  assert.ok(await strip.evaluate(el => el.scrollWidth > el.clientWidth));
+  await strip.hover();
+  await page.mouse.wheel(0, 240);
+  await page.waitForFunction(() => document.querySelector(".ruri-tabstrip").scrollLeft > 0);
+  assert.equal(await tabs.first().getAttribute("aria-selected"), "true");
+  await page.mouse.wheel(0, -480);
+  await waitForTab(0);
+  await page.mouse.wheel(120, 0);
+  await page.waitForFunction(() => document.querySelector(".ruri-tabstrip").scrollLeft > 0);
+  assert.equal(await tabs.first().getAttribute("aria-selected"), "true");
+
+  // Clicking the add button must not require scrolling to the end.
+  assert.ok((await add.boundingBox()).x >= await strip.evaluate(el => el.getBoundingClientRect().right));
+  await add.click();
+  await waitForTab(16);
+  await page.keyboard.press("Control+1");
+  await waitForTab(0);
+  await page.keyboard.press("Control+Shift+Tab");
+  await waitForTab(16);
+  await page.setViewportSize({ width: 1280, height: 640 });
+  await waitForTab(16);
+  await page.setViewportSize({ width: 860, height: 640 });
+  await waitForTab(16);
+  await page.reload();
+  await waitForTab(16);
+  console.log("Tab overflow: wheel, horizontal scrolling, new tab, shortcuts, resize and restore passed");
+}
+
 async function checkTabs(page) {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -154,6 +202,7 @@ async function checkTabs(page) {
   await page.reload();
   await page.getByRole("tab").first().waitFor();
   assert.equal((await tabs()).length, 1);
+  await checkTabOverflow(page);
   assert.deepEqual(errors, []);
   console.log("Tab restoration, independent views, cached previews, changes and refresh passed");
 }

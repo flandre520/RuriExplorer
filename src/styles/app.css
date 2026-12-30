@@ -151,9 +151,11 @@ textarea {
   display: flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
   height: 100%;
   padding-top: 4px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
 }
 .ruri-tabstrip::-webkit-scrollbar {
@@ -226,8 +228,7 @@ textarea {
 .ruri-tab-add {
   width: 26px;
   height: 26px;
-  margin-bottom: 4px;
-  margin-left: 2px;
+  flex-shrink: 0;
   display: grid;
   place-items: center;
   border: none;
