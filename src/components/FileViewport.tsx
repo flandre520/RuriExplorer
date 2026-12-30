@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useMemo, useRef } from "react";
+import { Fragment, memo, useLayoutEffect, useRef } from "react";
 import { revealDetail, type DetailsLayout } from "@/utils/detailsLayout";
 import { useDetailsWindow } from "./useDetailsWindow";
 import type { FileGroup } from "@/utils/groupEntries";
@@ -24,6 +24,8 @@ interface FileViewportProps {
   showHidden: boolean;
   recycleBin: boolean;
   entries: FileEntry[];
+  firstSelectedIndex: number;
+  editing: number;
   groups: FileGroup[];
   viewMode: ViewMode;
   gridScale: number;
@@ -46,6 +48,45 @@ interface FileViewportProps {
   onCancelRename: () => void;
 }
 
+function fileName(entry: FileEntry) {
+  return <span className="ruri-file-name" title={entry.originalPath ?? entry.name}>{entry.name}</span>;
+}
+
+// Delegate events to the list so unchanged rows keep stable props during
+// selection changes and while the scroll window moves by a few rows.
+const DetailRow = memo(function DetailRow({ entry, fs, top, index, count, selected, cut, editor }: {
+  entry: FileEntry;
+  fs: IFileSystemService;
+  top: number;
+  index: number;
+  count: number;
+  selected: boolean;
+  cut: boolean;
+  editor: React.ReactNode;
+}) {
+  return (
+    <div
+      style={{ top }}
+      role="option"
+      aria-posinset={index + 1}
+      aria-setsize={count}
+      aria-selected={selected}
+      className={`ruri-file-row ${selected ? "is-selected" : ""} ${entry.isHidden ? "is-hidden" : ""} ${cut ? "is-cut" : ""}`}
+      data-drop-path={entry.isDir ? entry.path : undefined}
+    >
+      <div className="ruri-cell is-name">
+        <EntryIcon entry={entry} fs={fs} size={17} />
+        {editor ?? fileName(entry)}
+      </div>
+      <div className="ruri-cell is-date">{formatDateTime(entry.modifiedAt)}</div>
+      <div className="ruri-cell is-type">{formatKindLabel(entry.kind, entry.extension)}</div>
+      <div className="ruri-cell is-size">
+        {entry.isDir ? entry.childCount != null ? `${entry.childCount} 项` : "—" : formatBytes(entry.size)}
+      </div>
+    </div>
+  );
+});
+
 export function FileViewport({
   scroller,
   details,
@@ -55,6 +96,8 @@ export function FileViewport({
   showHidden,
   recycleBin,
   entries,
+  firstSelectedIndex,
+  editing,
   groups,
   viewMode,
   gridScale,
@@ -81,8 +124,6 @@ export function FileViewport({
   const dragged = useRef(false);
   const cancelBox = useRef<(() => void) | undefined>(undefined);
   const virtual = viewMode === "details" && !error && entries.length > 0;
-  const editing = useMemo(() => renameTarget ? entries.findIndex(e => e.path === renameTarget.path) : -1,
-    [entries, renameTarget]);
   const { layout, indices, setScroll } = useDetailsWindow(scroller, details, groups, virtual, editing);
   const measuring = virtual && !layout;
   useLayoutEffect(() => () => {
@@ -101,12 +142,17 @@ export function FileViewport({
     }, onBoxSelect, layout);
   }
 
+  function detailAt(event: React.SyntheticEvent) {
+    const row = (event.target as Element).closest("[aria-posinset]");
+    return row ? entries[Number(row.ariaPosInSet) - 1] : undefined;
+  }
+
   function prepareDrag(e: React.PointerEvent<HTMLElement>, entry: FileEntry) {
     if (fs.backendKind !== "tauri" || recycleBin || renameTarget || e.button !== 0 ||
         e.pointerType !== "mouse" || canStartBox(e.target as Element) ||
         (e.target as Element).closest("input, button")) return;
     pressed.current = { id: e.pointerId, x: e.clientX, y: e.clientY, entry };
-    e.currentTarget.setPointerCapture(e.pointerId);
+    (e.target as Element).closest('[role="option"]')?.setPointerCapture(e.pointerId);
   }
 
   function startDrag(e: React.PointerEvent) {
@@ -133,8 +179,7 @@ export function FileViewport({
     if (revealSelection.current && !loading) {
       revealSelection.current = false;
       if (layout) {
-        const index = entries.findIndex(entry => selectedPaths.has(entry.path));
-        if (index >= 0) revealDetail(list, layout, index, true);
+        if (firstSelectedIndex >= 0) revealDetail(list, layout, firstSelectedIndex, true);
       } else {
         list.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')
           ?.scrollIntoView({ block: "center", inline: "nearest" });
@@ -144,7 +189,7 @@ export function FileViewport({
     // Sync programmatic jumps before paint, including a shorter filtered list.
     scrollTop.current = list.scrollTop;
     if (layout) setScroll(list.scrollTop);
-  }, [entries, selectedPaths, loading, revealSelection, scroller, measuring, layout, editing, setScroll, scrollTop]);
+  }, [entries, selectedPaths, firstSelectedIndex, loading, revealSelection, scroller, measuring, layout, editing, setScroll, scrollTop]);
 
   const toggleSort = (field: SortField) => {
     onSortChange({
@@ -189,11 +234,7 @@ export function FileViewport({
         />
       );
     }
-    return (
-      <span className="ruri-file-name" title={entry.originalPath ?? entry.name}>
-        {entry.name}
-      </span>
-    );
+    return fileName(entry);
   };
 
   if (error) {
@@ -305,55 +346,42 @@ export function FileViewport({
           </div>
         ) : viewMode === "details" ? (
           <div className="ruri-details-list" role="listbox" aria-multiselectable="true"
-            style={{ height: layout?.height }}>
+            style={{ height: layout?.height }}
+            onPointerDown={e => {
+              const entry = detailAt(e);
+              if (entry) prepareDrag(e, entry);
+            }}
+            onClick={e => {
+              const entry = detailAt(e);
+              if (entry) onSelect(entry, e);
+            }}
+            onDoubleClick={e => {
+              const entry = detailAt(e);
+              if (entry) onOpen(entry);
+            }}
+            onContextMenu={e => {
+              const entry = detailAt(e);
+              if (!entry) return;
+              e.preventDefault();
+              e.stopPropagation();
+              onContextMenu(e, entry);
+            }}
+          >
             {virtual && indices.map((index, i) => {
               const entry = entries[index];
               const section = layout?.sectionAt(index);
               const group = section?.group ?? groups[0];
               const heading = group.label && (!i || index === section?.start);
-              const selected = selectedPaths.has(entry.path);
-              const isCut = cutPaths.has(entry.path);
               return (
                 <Fragment key={entry.id}>
                   {heading && <div className="ruri-file-group"
                     style={{ top: layout && section ? section.top - layout.inset - layout.heading : 0 }}>
                     {group.label}<span>{group.entries.length}</span>
                   </div>}
-                  <div
-                    style={{ top: layout ? layout.top(index) - layout.inset : 0 }}
-                    role="option"
-                    aria-posinset={index + 1}
-                    aria-setsize={entries.length}
-                    aria-selected={selected}
-                    className={`ruri-file-row ${selected ? "is-selected" : ""} ${entry.isHidden ? "is-hidden" : ""} ${isCut ? "is-cut" : ""}`}
-                    data-drop-path={entry.isDir ? entry.path : undefined}
-                    onPointerDown={e => prepareDrag(e, entry)}
-                    onClick={(e) => onSelect(entry, e)}
-                    onDoubleClick={() => onOpen(entry)}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      onContextMenu(e, entry);
-                    }}
-                  >
-                    <div className="ruri-cell is-name">
-                      <EntryIcon entry={entry} fs={fs} size={17} />
-                      {renderNameCell(entry)}
-                    </div>
-                    <div className="ruri-cell is-date">
-                      {formatDateTime(entry.modifiedAt)}
-                    </div>
-                    <div className="ruri-cell is-type">
-                      {formatKindLabel(entry.kind, entry.extension)}
-                    </div>
-                    <div className="ruri-cell is-size">
-                      {entry.isDir
-                        ? entry.childCount != null
-                          ? `${entry.childCount} 项`
-                          : "—"
-                        : formatBytes(entry.size)}
-                    </div>
-                  </div>
+                  <DetailRow entry={entry} fs={fs} index={index} count={entries.length}
+                    top={layout ? layout.top(index) - layout.inset : 0}
+                    selected={selectedPaths.has(entry.path)} cut={cutPaths.has(entry.path)}
+                    editor={index === editing ? renderNameCell(entry) : null} />
                 </Fragment>
               );
             })}
@@ -450,7 +478,7 @@ export function FileViewport({
         ))}
       </div>
       <FileNameJump inputRef={jumpInputRef} listRef={scroller} layout={layout}
-        entries={entries} selectedPaths={selectedPaths} onJump={onJump} />
+        entries={entries} current={firstSelectedIndex} selectedPaths={selectedPaths} onJump={onJump} />
     </section>
   );
 }

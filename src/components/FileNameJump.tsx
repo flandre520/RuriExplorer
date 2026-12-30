@@ -9,6 +9,7 @@ interface Props {
   listRef: React.RefObject<HTMLDivElement | null>;
   layout: DetailsLayout | null;
   entries: FileEntry[];
+  current: number;
   selectedPaths: Set<string>;
   onJump: (entry: FileEntry) => void;
 }
@@ -17,7 +18,7 @@ const normalize = (name: string) => name.normalize("NFKC").toLowerCase();
 
 // An editable control lets Windows IMEs handle candidate selection and emit
 // committed text. Keep the current prefix here, separate from the list filter.
-export function FileNameJump({ inputRef, listRef, layout, entries, selectedPaths, onJump }: Props) {
+export function FileNameJump({ inputRef, listRef, layout, entries, current, selectedPaths, onJump }: Props) {
   const timer = useRef<number | undefined>(undefined);
   const composing = useRef(false);
   const prefix = useRef("");
@@ -47,7 +48,6 @@ export function FileNameJump({ inputRef, listRef, layout, entries, selectedPaths
     let query = normalize(input.value);
     // Chromium can also send a final input event after compositionend.
     if (query === previous) return;
-    const current = entries.findIndex(entry => selectedPaths.has(entry.path));
     function find(start: number) {
       for (let offset = 0; offset < entries.length; offset++) {
         const index = (start + offset) % entries.length;

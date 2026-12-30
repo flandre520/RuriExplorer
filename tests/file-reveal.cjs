@@ -157,6 +157,20 @@ async function check(page) {
   await press("F5");
   await checkVisible("folder1");
   assert.equal(await list.evaluate(el => el.scrollTop), 0);
+  // A late child listing must not replace the parent after rapid navigation.
+  await button("详细列表").click();
+  await locate("folder180");
+  await page.evaluate(() => { window.resumeRead = null; window.delayRead = true; });
+  await item("folder180").dblclick();
+  await page.waitForFunction(() => !!window.resumeRead);
+  await press("Alt+ArrowLeft");
+  await checkVisible("folder180");
+  await page.evaluate(async () => {
+    window.resumeRead();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  await checkVisible("folder180");
+  assert.equal(await item("subfolder").count(), 0);
   assert.deepEqual(errors, []);
   console.log("Rename, undo, watcher refresh and return-to-parent selection passed");
 }

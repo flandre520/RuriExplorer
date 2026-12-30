@@ -115,7 +115,8 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
             const filter = query.trim().toLowerCase();
             return filter && matches.some(entry => !entry.name.toLowerCase().includes(filter)) ? "" : query;
           });
-        } else if (keepSelection) {
+        } else if (keepSelection && request > 1) {
+          // A new pane has no old selection to reconcile on its first load.
           const paths = new Set(listing.entries.map((entry) => entry.path));
           setSelectedPaths((prev) => new Set([...prev].filter((path) => paths.has(path))));
           setLastSelectedPath((prev) => prev && paths.has(prev) ? prev : null);
@@ -232,6 +233,17 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
   const groups = useMemo(() => groupEntries(sortedEntries, tab.view.group, sort.field), [sortedEntries, tab.view.group, sort.field]);
   const visibleEntries = useMemo(() => tab.view.group === "none"
     ? sortedEntries : groups.flatMap((section) => section.entries), [groups, sortedEntries, tab.view.group]);
+  const visibleIndex = useMemo(() => {
+    const index = new Map<string, number>();
+    visibleEntries.forEach((entry, i) => index.set(entry.path, i));
+    return index;
+  }, [visibleEntries]);
+  const firstSelectedIndex = useMemo(() => {
+    if (!selectedPaths.size) return -1;
+    const [first] = selectedPaths;
+    if (selectedPaths.size === 1) return visibleIndex.get(first) ?? -1;
+    return visibleEntries.findIndex(entry => selectedPaths.has(entry.path));
+  }, [visibleIndex, visibleEntries, selectedPaths]);
 
   // Pre-select the banner or README once on initial startup so the preview panel shines immediately
   useEffect(() => {
@@ -249,17 +261,20 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
 
   const primarySelectedEntry = useMemo(() => {
     if (selectedPaths.size !== 1) return null;
-    const [only] = Array.from(selectedPaths);
-    return entries.find((e) => e.path === only) ?? null;
-  }, [entries, selectedPaths]);
+    const [only] = selectedPaths;
+    // Filtering does not clear the selection or its preview.
+    return firstSelectedIndex >= 0 ? visibleEntries[firstSelectedIndex] : entries.find(e => e.path === only) ?? null;
+  }, [entries, selectedPaths, visibleEntries, firstSelectedIndex]);
 
   const selectedBytes = useMemo(() => {
+    if (!selectedPaths.size) return 0;
+    if (primarySelectedEntry) return primarySelectedEntry.isDir ? 0 : primarySelectedEntry.size;
     let total = 0;
     for (const e of entries) {
       if (selectedPaths.has(e.path) && !e.isDir) total += e.size;
     }
     return total;
-  }, [entries, selectedPaths]);
+  }, [entries, selectedPaths, primarySelectedEntry]);
 
   // Keep the current request even if its tab goes into the background.
   // Replacing the selection or refreshing the listing invalidates the result.
@@ -320,9 +335,9 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
 
   const handleSelectEntry = (entry: FileEntry, event: React.MouseEvent) => {
     if (event.shiftKey && lastSelectedPath) {
-      const start = visibleEntries.findIndex((e) => e.path === lastSelectedPath);
-      const end = visibleEntries.findIndex((e) => e.path === entry.path);
-      if (start >= 0 && end >= 0) {
+      const start = visibleIndex.get(lastSelectedPath);
+      const end = visibleIndex.get(entry.path);
+      if (start !== undefined && end !== undefined) {
         selectRange(start, end, event.ctrlKey || event.metaKey);
         return;
       }
@@ -453,8 +468,14 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
     [fs, notify, refreshAndReveal],
   );
 
-  const selectedFiles = useMemo(() => visibleEntries.filter(entry =>
-    !entry.isDir && selectedPaths.has(entry.path)), [visibleEntries, selectedPaths]);
+  const selectedFiles = useMemo(() => {
+    if (!selectedPaths.size) return [];
+    if (primarySelectedEntry) {
+      return !primarySelectedEntry.isDir && firstSelectedIndex >= 0 ? [primarySelectedEntry] : [];
+    }
+    // Batch renaming follows the displayed order, regardless of click order.
+    return visibleEntries.filter(entry => !entry.isDir && selectedPaths.has(entry.path));
+  }, [visibleEntries, selectedPaths, primarySelectedEntry, firstSelectedIndex]);
 
   const renameSelected = async () => {
     if (renaming || !selectedFiles.length || recycleBin) return;
@@ -718,10 +739,10 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
         }
         if (!visibleEntries.length) return;
         const anchor = lastSelectedPath && selectedPaths.has(lastSelectedPath)
-          ? visibleEntries.findIndex(entry => entry.path === lastSelectedPath)
-          : visibleEntries.findIndex(entry => selectedPaths.has(entry.path));
+          ? visibleIndex.get(lastSelectedPath) ?? -1
+          : firstSelectedIndex;
         const current = rangeEnd.current?.selection === selectedPaths
-          ? visibleEntries.findIndex(entry => entry.path === rangeEnd.current?.path)
+          ? visibleIndex.get(rangeEnd.current.path) ?? -1
           : anchor;
         const next = navigateFileList(list, navKey, current, details.current);
         if (next < 0) return;
@@ -800,6 +821,8 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
     renameTarget,
     settingsPage,
     visibleEntries,
+    visibleIndex,
+    firstSelectedIndex,
   ]);
 
   if (!active) return null;
@@ -859,6 +882,8 @@ export function ExplorerPane({ tab, shared }: { tab: WindowTab; shared: Explorer
           showHidden={showHidden}
           recycleBin={recycleBin}
           entries={visibleEntries}
+          firstSelectedIndex={firstSelectedIndex}
+          editing={renameTarget ? visibleIndex.get(renameTarget.path) ?? -1 : -1}
           groups={groups}
           viewMode={viewMode}
           gridScale={gridScale}
