@@ -39,11 +39,20 @@ fn summon_main_window(app: &tauri::AppHandle, toggle: bool) -> tauri::Result<()>
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let mut context = tauri::generate_context!();
-    let args: Vec<String> = std::env::args_os()
+    let mut args: Vec<String> = std::env::args_os()
         .skip(1)
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
+    if args.first().is_some_and(|arg| arg == updates::install::RESTART) {
+        let Some(pid) = args.get(1).and_then(|value| value.parse().ok()) else {
+            return;
+        };
+        if updates::install::wait_for_previous(pid).is_err() {
+            return;
+        }
+        args.clear();
+    }
+    let mut context = tauri::generate_context!();
     let autostart = args.first().is_some_and(|arg| arg == startup::START_HIDDEN);
     if autostart {
         if let Some(main) = context
@@ -64,6 +73,13 @@ pub fn run() {
         .manage(win_e::Shortcut::default())
         .manage(updates::Updater::default())
         .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main"
+                    && matches!(commands::RESTARTING.try_read(), Err(std::sync::TryLockError::WouldBlock))
+                {
+                    api.prevent_close();
+                }
+            }
             if window.label().starts_with("disk-analysis-")
                 && matches!(event, tauri::WindowEvent::Destroyed)
             {
@@ -115,6 +131,7 @@ pub fn run() {
             startup::set_autostart,
             updates::check_for_update,
             updates::download_update,
+            updates::install::install_update,
             shell_menu::explorer_action,
             shell_menu::explorer_tools,
             shell_menu::clipboard_state,

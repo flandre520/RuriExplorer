@@ -338,6 +338,7 @@ pub async fn run_organize(
     });
     let worker = job.clone();
     let outcome = blocking(move || {
+        let _job = file_job()?;
         let mut progress = Progress::default();
         let result = run(
             Path::new(&worker.path),

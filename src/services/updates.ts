@@ -12,7 +12,7 @@ interface Release {
 
 interface UpdateState {
   automatic: boolean;
-  phase: "idle" | "checking" | "current" | "available" | "downloading" | "ready" | "error";
+  phase: "idle" | "checking" | "current" | "available" | "downloading" | "ready" | "installing" | "error";
   release: Release | null;
   received: number;
   error: string;
@@ -42,15 +42,28 @@ export function createUpdater(notify: (message: string, tone: ToastNotice["tone"
     try {
       const path = await invoke<string>("download_update", { version: release.version, onProgress });
       update({ phase: "ready", release: { ...release, path }, received: release.size });
-      notify("新版 " + release.version + " 已下载，可在设置中定位文件", "success");
+      notify("新版 " + release.version + " 已下载，可在设置中更新并重启", "success");
     } catch (err) {
       update({ phase: "available", error: String(err) });
       notify("更新下载失败，请在设置中重试", "warning");
     }
   }
 
+  async function install() {
+    if (state.phase !== "ready" || !state.release?.path) return;
+    const version = state.release.version;
+    update({ phase: "installing", error: "" });
+    try {
+      // The native updater derives both paths and the digest independently.
+      await invoke("install_update", { version });
+    } catch (err) {
+      update({ phase: "ready", error: String(err) });
+      notify("更新未完成，可在设置中查看原因", "warning");
+    }
+  }
+
   async function check() {
-    if (state.phase === "checking" || state.phase === "downloading") return;
+    if (state.phase === "checking" || state.phase === "downloading" || state.phase === "installing") return;
     update({ phase: "checking", error: "", release: null, received: 0 });
     try {
       const release = await invoke<Release | null>("check_for_update");
@@ -80,7 +93,7 @@ export function createUpdater(notify: (message: string, tone: ToastNotice["tone"
   }
 
   return {
-    start, toggle, check, download,
+    start, toggle, check, download, install,
     snapshot: () => state,
     subscribe(listener: () => void) {
       listeners.add(listener);

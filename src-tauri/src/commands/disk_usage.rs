@@ -480,6 +480,7 @@ pub async fn recycle_disk_item(
 ) -> Result<(), String> {
     let job = job_for(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
+        let _job = file_job().map_err(|e| e.to_string())?;
         let mut state = job.state.lock().unwrap();
         match &mut *state {
             State::Complete(tree, _) => tree.recycle(folder, index, &expected),

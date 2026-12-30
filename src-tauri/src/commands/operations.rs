@@ -18,6 +18,7 @@ fn run_batch<T>(
     source: impl Fn(&T) -> &str,
     mut action: impl FnMut(&Path, &T) -> io::Result<Option<PathBuf>>,
 ) -> io::Result<FileOperationResult> {
+    let _job = file_job()?;
     let mut affected_paths = vec![];
     for item in items {
         let raw = source(&item);
@@ -89,7 +90,7 @@ fn parent(path: &Path) -> io::Result<&Path> {
 
 // No MOVEFILE_REPLACE_EXISTING or MOVEFILE_COPY_ALLOWED. A collision must
 // fail atomically, and only a volume boundary should trigger our fallback.
-pub(super) fn rename(src: &Path, dst: &Path) -> io::Result<()> {
+pub(crate) fn rename(src: &Path, dst: &Path) -> io::Result<()> {
     let from = windows::wide(src)?;
     let to = windows::wide(dst)?;
     if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {

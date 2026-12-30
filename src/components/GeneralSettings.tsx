@@ -26,7 +26,8 @@ function Setting({ name, hint, checked, disabled, onToggle }: {
 function UpdateSettings({ shared }: { shared: ExplorerWindow }) {
   const { updates, revealUpdate } = shared;
   const { automatic, phase, release, received, error } = useSyncExternalStore(updates.subscribe, updates.snapshot);
-  const busy = phase === "checking" || phase === "downloading";
+  const installing = phase === "installing";
+  const busy = phase === "checking" || phase === "downloading" || installing;
   const percent = release ? Math.floor(received * 100 / release.size) : 0;
   return (
     <section className="ruri-field-group ruri-updates" aria-label="软件更新">
@@ -36,13 +37,13 @@ function UpdateSettings({ shared }: { shared: ExplorerWindow }) {
           <RefreshCw size={14} />{phase === "checking" ? "检查中…" : "检查更新"}
         </button>
       </div>
-      <Setting name="自动检查并下载" checked={automatic} onToggle={updates.toggle}
-        hint="启动时及每 24 小时检查 GitHub 正式版。新版保存到“下载”文件夹，不会自动运行。" />
+      <Setting name="自动检查并下载" checked={automatic} disabled={installing} onToggle={updates.toggle}
+        hint="启动时及每 24 小时检查 GitHub 正式版。新版保存到“下载”文件夹，点击更新后才会重启。" />
       <div role="status" className="ruri-update-result">
         {phase === "current" && <span>当前已是最新版本</span>}
         {release && <>
           <div className="ruri-update-row">
-            <strong>{phase === "ready" ? "已下载并校验 " : "发现新版 "}{release.version}</strong>
+            <strong>{installing ? "正在安装 " : release.path ? "已下载并校验 " : "发现新版 "}{release.version}</strong>
             <span>{formatBytes(release.size)}</span>
           </div>
           {phase === "downloading" && <>
@@ -58,10 +59,15 @@ function UpdateSettings({ shared }: { shared: ExplorerWindow }) {
         </button>
       )}
       {release?.path && <>
-        <p className="ruri-settings-note">{release.path}<br />请先退出程序，再用下载的文件替换原来的 RuriExplorer.exe，保留原文件名。</p>
-        <button className="ruri-btn-secondary" onClick={() => revealUpdate(release.path!)}>
-          <FolderOpen size={15} />打开所在目录
-        </button>
+        <p className="ruri-settings-note">{release.path}<br />更新会备份并替换当前程序，重启后恢复标签页。</p>
+        <div className="ruri-update-actions">
+          <button className="ruri-btn-primary" disabled={installing} onClick={() => void updates.install()}>
+            <RefreshCw size={15} />{installing ? "正在更新并重启…" : "更新并重启"}
+          </button>
+          <button className="ruri-btn-secondary" disabled={installing} onClick={() => revealUpdate(release.path!)}>
+            <FolderOpen size={15} />打开所在目录
+          </button>
+        </div>
       </>}
     </section>
   );

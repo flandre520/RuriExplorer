@@ -11,8 +11,21 @@ use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_HIDDEN;
 pub(crate) mod clipboard;
 pub(crate) mod disk_usage;
 mod operations;
+pub(crate) use operations::rename as rename_no_replace;
 pub(crate) mod organize;
 mod windows;
+
+// Writers share the read side. Installing an update needs exclusive access
+// and blocks new file work until this process exits.
+pub(crate) static RESTARTING: std::sync::RwLock<bool> = std::sync::RwLock::new(false);
+
+fn file_job() -> io::Result<std::sync::RwLockReadGuard<'static, bool>> {
+    RESTARTING
+        .try_read()
+        .ok()
+        .filter(|guard| !**guard)
+        .ok_or_else(|| io::Error::other("正在更新并重启，请稍后再试"))
+}
 
 async fn blocking<T: Send + 'static>(
     job: impl FnOnce() -> io::Result<T> + Send + 'static,
@@ -460,5 +473,9 @@ mod recycle;
 mod tests;
 #[tauri::command]
 pub async fn restore_entry(id: String) -> Result<(), String> {
-    blocking(move || recycle::restore(&id)).await
+    blocking(move || {
+        let _job = file_job()?;
+        recycle::restore(&id)
+    })
+    .await
 }

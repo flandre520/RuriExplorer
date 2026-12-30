@@ -2316,6 +2316,14 @@ dialog.ruri-organize {
 .ruri-update-row strong {
   color: var(--ruri-accent);
 }
+.ruri-update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ruri-update-actions .ruri-btn-primary {
+  flex: 1;
+}
 .ruri-update-result progress {
   width: 100%;
   accent-color: var(--ruri-accent);

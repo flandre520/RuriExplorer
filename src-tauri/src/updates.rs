@@ -12,6 +12,8 @@ use std::{
 use tauri::{ipc::Channel, Manager};
 use tempfile::NamedTempFile;
 
+pub(crate) mod install;
+
 const LATEST: &str = "https://api.github.com/repos/flandre520/RuriExplorer/releases/latest";
 const MANIFEST: &str =
     "https://github.com/flandre520/RuriExplorer/releases/latest/download/update.json";
@@ -49,8 +51,21 @@ pub struct UpdateInfo {
 }
 
 // Only the native check can choose the asset, digest and destination.
-#[derive(Default)]
-pub struct Updater(Mutex<Option<Package>>);
+pub struct Updater {
+    cached: Mutex<Option<Package>>,
+    original: Option<install::ImageId>,
+}
+
+impl Default for Updater {
+    fn default() -> Self {
+        Self {
+            cached: Mutex::default(),
+            original: std::env::current_exe()
+                .ok()
+                .and_then(|path| install::image_id(&path).ok()),
+        }
+    }
+}
 
 fn select(release: Release, current: &str) -> Result<Option<Package>, String> {
     if release.draft || release.prerelease {
@@ -192,14 +207,24 @@ impl Package {
         Ok(())
     }
 
-    fn save(&self, reader: impl Read, path: &Path, progress: impl Fn(u64)) -> Result<(), String> {
-        let mut temp = NamedTempFile::new_in(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    fn stage(
+        &self,
+        reader: impl Read,
+        dir: &Path,
+        progress: impl Fn(u64),
+    ) -> Result<NamedTempFile, String> {
+        let mut temp = NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
         self.copy_verified(reader, &mut temp, progress)?;
         temp.as_file().sync_all().map_err(|e| e.to_string())?;
         // Keep the Windows Internet zone mark on filesystems supporting alternate streams.
         let mut zone = temp.path().as_os_str().to_owned();
         zone.push(":Zone.Identifier");
         let _ = fs::write(zone, b"[ZoneTransfer]\r\nZoneId=3\r\n");
+        Ok(temp)
+    }
+
+    fn save(&self, reader: impl Read, path: &Path, progress: impl Fn(u64)) -> Result<(), String> {
+        let temp = self.stage(reader, path.parent().unwrap(), progress)?;
         temp.persist_noclobber(path)
             .map_err(|e| format!("保存更新失败：{}", e.error))?;
         Ok(())
@@ -231,7 +256,7 @@ fn downloads() -> Result<PathBuf, String> {
 pub async fn check_for_update(app: tauri::AppHandle) -> Result<Option<UpdateInfo>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let updater = app.state::<Updater>();
-        let mut cached = updater.0.try_lock().map_err(|_| BUSY)?;
+        let mut cached = updater.cached.try_lock().map_err(|_| BUSY)?;
         *cached = None;
         let Some(package) = latest(env!("CARGO_PKG_VERSION"))? else {
             return Ok(None);
@@ -259,7 +284,7 @@ pub async fn download_update(
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let updater = app.state::<Updater>();
-        let cached = updater.0.try_lock().map_err(|_| BUSY)?;
+        let cached = updater.cached.try_lock().map_err(|_| BUSY)?;
         let package = cached
             .as_ref()
             .filter(|p| p.version == version)

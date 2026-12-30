@@ -4,6 +4,7 @@ node_modules/
 /src-tauri/target/
 /src-tauri/gen/schemas/
 /RuriExplorer*.exe
+/RuriExplorer*.exe.v*.bak
 *.tsbuildinfo
 
 # Local settings

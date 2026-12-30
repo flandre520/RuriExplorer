@@ -32,6 +32,11 @@ function simulateTauri() {
           window.checks = (window.checks || 0) + 1;
           if (window.offline) throw "无法连接 GitHub";
           return JSON.parse(sessionStorage.getItem("test-release") || "null");
+        case "install_update":
+          (window.installs ??= []).push(args);
+          if (window.failInstall) throw "新版启动失败，已恢复原程序";
+          await new Promise(resolve => { window.finishInstall = resolve; });
+          return;
         case "download_update":
           window.downloads = (window.downloads || 0) + 1;
           if (window.failUpdate) throw "校验失败";
@@ -665,7 +670,19 @@ async function checkUpdates(browser, url) {
   assert.equal(await page.evaluate(() => window.downloads), 1);
   await automatic.click();
   assert.equal(await automatic.getAttribute("aria-checked"), "false");
-  console.log("Manual and automatic updates, retry, progress, reveal and persistence passed");
+  assert.equal(await page.evaluate(() => window.installs), undefined);
+  await page.evaluate(() => { window.failInstall = true; });
+  await button("更新并重启").click();
+  await page.getByText("新版启动失败，已恢复原程序", { exact: true }).waitFor();
+  await page.evaluate(() => { window.failInstall = false; });
+  await button("更新并重启").click();
+  await button("正在更新并重启…").waitFor();
+  assert.ok(await button("正在更新并重启…").isDisabled());
+  assert.ok(await button("检查更新").isDisabled());
+  assert.ok(await button("打开所在目录").isDisabled());
+  assert.deepEqual(await page.evaluate(() => window.installs), [{ version: "v1.2.3" }, { version: "v1.2.3" }]);
+  await page.evaluate(() => window.finishInstall());
+  console.log("Manual and automatic updates, retry, progress, reveal, persistence and restart passed");
   await page.close();
 }
 
