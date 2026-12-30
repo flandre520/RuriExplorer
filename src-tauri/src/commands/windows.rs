@@ -1,7 +1,7 @@
 use super::*;
 use notify::{RecursiveMode, Watcher};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     os::windows::ffi::OsStrExt,
     process::Command,
     ptr::{null, null_mut},
@@ -115,7 +115,10 @@ pub(super) fn path_key(path: &str) -> String {
         .to_lowercase()
 }
 
-pub(super) fn quick_access() -> io::Result<Vec<QuickAccessItem>> {
+fn shell_shortcuts(
+    shell: Option<Vec<(String, String, bool)>>,
+    seen: &mut HashSet<String>,
+) -> Vec<QuickAccessItem> {
     let mut defaults = vec![];
     for (icon, label, path) in [
         ("desktop", "桌面", dirs::desktop_dir()),
@@ -135,12 +138,17 @@ pub(super) fn quick_access() -> io::Result<Vec<QuickAccessItem>> {
             })
         }
     }
+    let Some(folders) = shell else {
+        defaults.retain(|item| seen.insert(path_key(&item.path)));
+        return defaults;
+    };
     let mut items = vec![];
-    let mut seen = std::collections::HashSet::new();
-    // Keep Explorer's order, with localized names and icons for known folders.
-    let shell = explorer::folders();
-    let use_defaults = shell.is_err();
-    for (path, label, pinned) in shell.unwrap_or_default() {
+    for (path, label, pinned) in folders {
+        // Explorer mixes frequent visits with pins. Filter before deduplication
+        // so a suggestion cannot hide a later pin or a local favorite.
+        if !pinned {
+            continue;
+        }
         let key = path_key(&path);
         if !seen.insert(key.clone()) {
             continue;
@@ -161,13 +169,12 @@ pub(super) fn quick_access() -> io::Result<Vec<QuickAccessItem>> {
             });
         }
     }
-    if use_defaults {
-        items.extend(
-            defaults
-                .into_iter()
-                .filter(|item| seen.insert(path_key(&item.path))),
-        );
-    }
+    items
+}
+
+pub(super) fn quick_access() -> io::Result<Vec<QuickAccessItem>> {
+    let mut seen = HashSet::new();
+    let mut items = shell_shortcuts(explorer::folders().ok(), &mut seen);
     if let Some(data) = dirs::data_dir() {
         let bytes = match fs::read(data.join("RuriExplorer/pins.json")) {
             Ok(b) => b,
@@ -202,6 +209,26 @@ pub(super) fn quick_access() -> io::Result<Vec<QuickAccessItem>> {
         }
     }
     Ok(items)
+}
+
+#[test]
+fn quick_access_ignores_frequent_folders_before_deduplication() {
+    let mut seen = HashSet::new();
+    let entries = vec![
+        (r"D:\Recent".into(), "常用目录".into(), false),
+        (r"d:\work\".into(), "自动推荐".into(), false),
+        (r"D:\Photos".into(), "照片".into(), true),
+        (r"D:\Work".into(), "工作".into(), true),
+        (r"d:\photos".into(), "重复".into(), true),
+        (explorer::RECYCLE_BIN.into(), "回收站".into(), true),
+    ];
+    let items = shell_shortcuts(Some(entries), &mut seen);
+    let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
+    assert_eq!(labels, ["照片", "工作", "回收站"]);
+    assert_eq!(items[2].icon, "recycle");
+    assert!(!seen.contains(&path_key(r"D:\Recent")));
+    let unpinned = vec![(r"D:\Work".into(), "工作".into(), false)];
+    assert!(shell_shortcuts(Some(unpinned), &mut HashSet::new()).is_empty());
 }
 
 pub(super) fn open(path: &Path) -> io::Result<()> {

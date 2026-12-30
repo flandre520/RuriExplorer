@@ -112,24 +112,30 @@ pub(super) fn set_pin(path: &str, enable: bool) -> Result<()> {
 #[test]
 #[ignore = "requires a Windows Explorer user session"]
 fn read_explorer() {
+    use super::windows::path_key;
     let entries = folders().unwrap();
     let merged = tauri::async_runtime::block_on(super::get_quick_access()).unwrap();
     let mut paths = std::collections::HashSet::new();
     for item in &merged {
-        assert!(paths.insert(item.path.to_lowercase()));
+        assert!(paths.insert(path_key(&item.path)));
     }
+    let mut expected: Vec<_> = Vec::new();
     for (path, _, pinned) in &entries {
-        assert!(paths.contains(&path.to_lowercase()));
-        assert_eq!(
-            merged
-                .iter()
-                .find(|v| v.path.eq_ignore_ascii_case(path))
-                .unwrap()
-                .pinned,
-            *pinned
-        );
+        let key = path_key(path);
+        if *pinned && !expected.contains(&key) {
+            expected.push(key);
+        }
     }
-    println!("Explorer: {}, sidebar: {}", entries.len(), merged.len());
+    let actual: Vec<_> = merged
+        .iter()
+        .filter(|item| item.icon != "star")
+        .map(|item| {
+            assert!(item.pinned);
+            path_key(&item.path)
+        })
+        .collect();
+    assert_eq!(actual, expected);
+    println!("Explorer: {}, sidebar pins: {}", entries.len(), actual.len());
 }
 
 #[test]
@@ -142,7 +148,7 @@ fn quick_access_roundtrip() {
     let result = update(true);
     let repeated = update(true);
     let unpinned = update(false).unwrap();
-    assert!(!unpinned.iter().any(|item| item.path == path && item.pinned));
+    assert!(!unpinned.iter().any(|item| item.path == path));
     assert_eq!(
         repeated
             .unwrap()
