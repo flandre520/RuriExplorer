@@ -7,6 +7,9 @@ node_modules/
 /RuriExplorer*.exe.v*.bak
 *.tsbuildinfo
 
+# Local introduction video, production assets and exports
+/video/
+
 # Local settings
 .env
 .env.*
