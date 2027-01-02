@@ -5,6 +5,8 @@
   <p>
     <a href="https://github.com/flandre520/RuriExplorer/releases/latest/download/RuriExplorer.exe"><strong>下载 Windows x64 正式版</strong></a>
     &nbsp;·&nbsp;
+    <a href="https://www.bilibili.com/video/BV1BV2izAEzm/"><strong>介绍视频（B站）</strong></a>
+    &nbsp;·&nbsp;
     <a href="https://github.com/flandre520/RuriExplorer/releases">发布记录</a>
     &nbsp;·&nbsp;
     <a href="性能报告.md">性能实测报告</a>
@@ -15,8 +17,15 @@
 
 ---
 
+## 介绍视频
+
+> 🎬 **B站演示视频**：[观看 RuriExplorer 琉璃资源管理器功能与性能实测演示（BV1BV2izAEzm）](https://www.bilibili.com/video/BV1BV2izAEzm/)
+
+---
+
 ## 目录
 
+- [介绍视频](#介绍视频)
 - [核心亮点](#核心亮点)
 - [下载与更新](#下载与更新)
 - [快捷键速查](#快捷键速查)
